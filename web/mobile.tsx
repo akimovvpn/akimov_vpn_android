@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
-import {ChevronLeft,ChevronRight,RefreshCw,Star,Gauge,ShieldCheck,Signal,Search,Check} from 'lucide-react'
+import {ChevronLeft,ChevronRight,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search,Check} from 'lucide-react'
 import {getConnectInfo,getMe,completeOAuth} from '@/lib/api'
 import {plain} from '@/lib/api/client'
 import {oauthAuthorizationURL} from '@/lib/socialOAuth'
@@ -10,6 +10,9 @@ import Segmented from '@/components/ui/Segmented'
 import Artwork,{ConfirmArtwork} from '@/components/Artwork'
 import {useConfirm} from '@/components/ui/confirm'
 import {SubCard} from '@/pages/home/SubCard'
+import Swiper from '@/components/ui/Swiper'
+import {BrandLockup} from '@/components/LogoTile'
+import {NotificationPanel,useServerNotifications} from '@/app/notifications'
 
 export const native=window.Akimov
 let snap=native.snapshot(),current=JSON.parse(snap),listeners=new Set<()=>void>()
@@ -28,10 +31,28 @@ export function removed(uid,id){
  if(current.active===uid+':'+id)native.stop()
  if(details)applyPlan(null)
 }
-export function DetailsBack(){
- const back=()=>{details=false;if(returnProfile)waiting='profile';returnProfile=false;emit()}
- useBackButton(true,1,back)
- return <button className="mobile-back" onClick={back} aria-label="Back"><ChevronLeft/></button>
+export function AppHeader({page,onNavigate,back}){
+ const {t}=useI18n(),detailsOpen=useDetails()
+ const bell=useRef(null)
+ const [notifications,toggle]=useState(false)
+ const {unread,isLoading}=useServerNotifications()
+ const closeDetails=()=>{details=false;if(returnProfile)onNavigate('profile');returnProfile=false;emit()}
+ const goBack=page==='home'?(detailsOpen?closeDetails:null):back
+ useBackButton(page==='home'&&detailsOpen,1,closeDetails)
+ useBackButton(notifications,6,()=>toggle(false))
+ const inbox=<button className="ak-tbtn" ref={bell} aria-expanded={notifications} aria-label={t('notif_panel_title')}
+  onClick={()=>toggle(open=>!open)}>
+  {notifications&&isLoading?<span className="ui-spin"/>:<Bell/>}
+  {unread>0&&<span className="ui-iconbtn-dot"/>}
+ </button>
+ return <>
+  <header className="ak-bar" data-inner={!!goBack}>
+   {goBack?<button data-back className="ak-tbtn" aria-label={t('nav_back')} onClick={goBack}><ChevronLeft/></button>:inbox}
+   <button className="ak-brand" onClick={()=>{applyPlan(null);onNavigate('home')}} aria-label={t('nav_home')}><BrandLockup size={32}/></button>
+   {goBack?inbox:<button className="ak-tbtn" data-account onClick={()=>onNavigate('profile')} aria-label={t('profile_title')}><User/></button>}
+  </header>
+  {notifications&&<NotificationPanel onClose={()=>toggle(false)} buttonRef={bell}/>}
+ </>
 }
 export function useMobile(status,page,setPage,setSub){
  useEffect(()=>{
@@ -103,21 +124,34 @@ export function SearchField({value,onChange,placeholder}){
  return <label className="vpn-search"><Search size={18}/><input type="search" aria-label={placeholder} placeholder={placeholder}
   value={value} onChange={e=>onChange(e.target.value)} autoCapitalize="none" spellCheck={false}/></label>
 }
-function Location({node,selected=false}){
+export const pingMode=()=>localStorage.getItem('vpn.ping')==='bars'?'bars':'numbers'
+function Ping({ms,bars}){
  const {lang}=useI18n()
+ if(!ms)return null
+ const text=ms<0?'—':ms+(lang==='ru'?' мс':' ms')
+ if(!bars)return <small className="vpn-ms">{text}</small>
+ const level=ms<0?0:ms<=80?4:ms<=150?3:ms<=300?2:1
+ return <small className="vpn-ms vpn-bars" role="img" aria-label={text}>
+  {[1,2,3,4].map(n=><i key={n} style={{opacity:n<=level?1:.22}}/>)}
+ </small>
+}
+function Location({node,selected=false,bars}){
  const mark=node.name.match(flag)?.[0]
  const [name,...rest]=node.name.replace(flag,'').trim().split(/\s*[|·—]\s*/)
  return <><span className="vpn-flag">{mark||<Artwork name="server" size={34}/>}</span>
   <span className="ui-item-body"><b>{name||'VPN'}{selected&&<Check size={16}/>}</b>{rest.length>0&&<small>{rest.join(' · ')}</small>}</span>
-  {node.ms!==0&&<small className="vpn-ms"><Signal size={16}/>{node.ms<0?'—':node.ms+(lang==='ru'?' мс':' ms')}</small>}</>
+  <Ping ms={node.ms} bars={bars}/></>
 }
-export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting,metrics,children}){
+export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}){
  const {t,lang}=useI18n(),tr=(ru,en)=>lang==='ru'?ru:en
  const confirm=useConfirm(),v=useVpn(),id=data.id+':'+sub.id
  const [drawer,show]=useState(false),[group,filter]=useState('all'),[plus,buy]=useState(false)
  const [error,setError]=useState(''),[access,setAccess]=useState(false)
  const [search,searchNodes]=useState('')
  const drag=useRef(null)
+ const [reset,realign]=useState(0)
+ const bars=pingMode()==='bars'
+ const announcement=v.owner===id?v.announcement:''
  const closePicker=()=>{show(false);searchNodes('')}
  const [dismissed,dismiss]=useState(false)
  const [,redraw]=useState(0)
@@ -152,13 +186,12 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    localStorage.setItem('node.'+id,node.key);redraw(n=>n+1);closePicker()
    if(connected)native.start(id,node.key,JSON.stringify(preferences()),lang)
  }
- const step=async dir=>{
-   if(busy)return
-   const index=((plus?subs.length:at)+dir+subs.length+1)%(subs.length+1)
+ const choosePlan=async index=>{
+   if(busy){realign(n=>n+1);return}
    if(index===subs.length){buy(true);return}
    const item=subs[index]
    if(connected&&v.active!==data.id+':'+item.id){
-    if(!await confirm({title:tr('Сменить подписку?','Switch subscription?'),body:tr('Текущее VPN-подключение будет отключено.','Your current VPN will disconnect.'),confirmLabel:tr('Сменить','Switch'),cancelLabel:t('delete_no')}))return
+    if(!await confirm({title:tr('Сменить подписку?','Switch subscription?'),body:tr('Текущее VPN-подключение будет отключено.','Your current VPN will disconnect.'),confirmLabel:tr('Сменить','Switch'),cancelLabel:t('delete_no')})){realign(n=>n+1);return}
     native.stop()
    }
    localStorage.setItem('vpn.last.'+data.id,String(item.id));buy(false);pick(item.id)
@@ -184,10 +217,12 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  useEffect(()=>{if(connected)localStorage.setItem('down','1')},[connected])
  const start=e=>{
    if(!e.isPrimary||e.button!==0||busy||drawer||!e.currentTarget.contains(e.target)||
-      e.target.closest('.vpn-server,.v-metrics button,.vpn-warning,.vpn-update'))return
+      e.target.closest('.vpn-server,.vpn-warning,.vpn-update'))return
+   const message=e.target.closest('.vpn-announcement p')
+   if(message&&message.scrollHeight>message.clientHeight)return
    const home=e.currentTarget
    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,connected,
-     canStep:!!e.target.closest('.vpn-top'),travel:Math.max(1,home.clientHeight-home.querySelector('.vpn-top').offsetHeight)}
+     travel:Math.max(1,home.clientHeight-home.querySelector('.vpn-top').offsetHeight)}
  }
  const progress=e=>{
    const p=drag.current
@@ -195,12 +230,12 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    const x=e.clientX-p.x,y=e.clientY-p.y,home=e.currentTarget
    if(!p.axis){
      if(Math.max(Math.abs(x),Math.abs(y))<9)return
-     p.axis=Math.abs(x)>Math.abs(y)?'x':'y'
+     if(Math.abs(x)>Math.abs(y)){drag.current=null;return}
+     p.axis='y'
      home.setPointerCapture(p.id)
      home.classList.add('moving')
    }
    if(p.axis==='y'&&(!plus||connected))home.style.setProperty('--pull',String(Math.min(1,Math.max(0,+p.connected+y/p.travel))))
-   else if(p.canStep)home.style.setProperty('--slide',x*.4+'px')
  }
  const end=e=>{
    const p=drag.current
@@ -209,10 +244,8 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    const home=e.currentTarget
    home.classList.remove('moving')
    home.style.removeProperty('--pull')
-   home.style.removeProperty('--slide')
    if(e.type!=='pointerup'||busy||connected!==p.connected)return
    const x=e.clientX-p.x,y=e.clientY-p.y,d=y*(connected?-1:1)
-   if(p.axis==='x'&&p.canStep&&Math.abs(x)>Math.max(45,Math.abs(y)*1.25))step(x<0?1:-1)
    const flick=d>42&&d/(e.timeStamp-p.time)>.6
    if(p.axis==='y'&&(!plus||connected)&&d>Math.abs(x)*1.15&&(flick||d>Math.min(96,p.travel*.26)))power()
  }
@@ -226,25 +259,36 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const query=search.trim().toLowerCase()
  const visible=drawer?nodes.filter(n=>{
    if(!n.name.toLowerCase().includes(query))return false
-   const bridge=/bridge|мост/i.test(n.name),lte=/lte/i.test(n.name)
-   return group==='all'||group==='basic'&&!bridge&&!lte||group==='bridges'&&bridge||
-     group==='lte'&&lte||group==='favorites'&&starred.has(n.key)
+   if(group==='all')return true
+   if(group==='favorites')return starred.has(n.key)
+   const label=n.name.toLowerCase()
+   if(label.includes('ниже'))return false
+   const bridge=/(?:^|[^\p{L}])(?:bridges?|мосты?)(?!\p{L})/u.test(label)
+   const lte=label.includes('lte')
+   return group==='bridges'?bridge:group==='lte'?lte:!bridge&&!lte
  }):[]
  return <div className={'vpn-home'+(expanded?' online':plus?' shopping':'')}
    onPointerDown={start} onPointerMove={progress} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
    <div className="vpn-fill"><div className="vpn-wave">{Array.from({length:96},(_,i)=><i key={i} style={{height:6+Math.sin(i*.15)**2*6+18*Math.exp(-((i-46)**2)/5)+7*Math.exp(-((i-80)**2)/10)}}/>)}</div></div>
    <div className="vpn-top">
-    {plus?<button className="vpn-purchase" onClick={()=>onNavigate('buy')}><Artwork name="pass" size={90}/>{t('buy_sub')}</button>:
-     <div key={id} className="vpn-summary" onClick={open}><SubCard sub={sub} deleting={deleting===sub.id} onDelete={()=>removeSub(sub)}/></div>}
-    <button className="vpn-prev" onClick={()=>step(-1)} aria-label={t('home_prev_sub')}><ChevronLeft/></button>
-    <button className="vpn-next" onClick={()=>step(1)} aria-label={t('home_next_sub')}><ChevronRight/></button>
+    <Swiper index={plus?subs.length:at} onIndex={choosePlan} reset={reset} settleOnly arrows
+     label={t('nav_subscription')} prevLabel={t('home_prev_sub')} nextLabel={t('home_next_sub')}
+     dotLabel={(i,total)=>t('home_plan_n').replace('{n}',String(i+1)).replace('{m}',String(total))}>
+     {subs.map(item=><div key={item.id} className="vpn-summary" onClick={open}>
+       <SubCard sub={item} deleting={deleting===item.id} onDelete={()=>removeSub(item)}/>
+     </div>)}
+     <button className="vpn-purchase" onClick={()=>onNavigate('buy')}><Artwork name="pass" size={98}/>{t('buy_sub')}</button>
+    </Swiper>
    </div>
    <button className="vpn-hint" aria-label={hint} disabled={busy||plus&&!connected||!connected&&loading} onClick={power}>{plus&&!connected?'':hint}</button>
-   {!plus&&<div className="vpn-usage" inert={expanded?'':undefined} aria-hidden={expanded}>{metrics}</div>}
+   {!plus&&announcement&&<aside className="vpn-announcement">
+    <Artwork name="broadcast" size={36}/>
+    <div><b>{tr('Объявление','Announcement')}</b><p>{announcement}</p></div>
+   </aside>}
    {issue||failed?<button className="vpn-warning" onClick={()=>{native.clearError();if(failed)load()}}>{issue||failed}</button>:null}
    {v.update==='available'&&!dismissed&&<div className="vpn-update"><button onClick={()=>native.download()}>{tr('Доступно обновление','Update available')}</button><button onClick={()=>dismiss(true)}>{tr('Позже','Later')}</button></div>}
    {(!plus||connected)&&<button className="vpn-server" disabled={busy||!chosen&&loading} onClick={()=>!active?openDetails():!chosen?load():show(true)}>
-     {chosen?<Location node={chosen}/>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
+     {chosen?<Location node={chosen} bars={bars}/>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
      <ChevronRight size={19}/>
    </button>}
    {drawer&&<PayDialog label={tr('Серверы','Servers')} onClose={closePicker}>
@@ -260,7 +304,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      ]}/>
      {failed&&<p role="alert">{failed}</p>}
      <div className="vpn-locations">{visible.map(n=><div key={n.key} className={'vpn-location '+(n===chosen?'picked':'')}>
-      <button onClick={()=>select(n)}><Location node={n} selected={n===chosen}/></button>
+      <button onClick={()=>select(n)}><Location node={n} bars={bars} selected={n===chosen}/></button>
       <button aria-label={tr('В избранное','Favorite')} aria-pressed={starred.has(n.key)} onClick={()=>{
        if(starred.has(n.key))starred.delete(n.key);else starred.add(n.key)
        localStorage.setItem('fav.'+id,JSON.stringify([...starred]));redraw(k=>k+1)
@@ -270,6 +314,5 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      </div>
     </div>
    </PayDialog>}
-   {children}
  </div>
 }

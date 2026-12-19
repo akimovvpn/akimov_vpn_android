@@ -35,7 +35,28 @@ final class Core {
         }
     }
 
-    static String fetch(Context ctx,String link,boolean subscription) throws Exception {
+    static final class Feed {
+        final String body, announcement;
+        Feed(String text, String header){
+            body=text;
+            announcement=decodeAnnouncement(header);
+        }
+    }
+
+    static String decodeAnnouncement(String header){
+        if(header==null||header.length()>8192)return "";
+        String value=header.trim();
+        if(value.regionMatches(true,0,"base64:",0,7)){
+            try{
+                byte[] bytes=android.util.Base64.decode(value.substring(7),android.util.Base64.DEFAULT);
+                value=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            }catch(IllegalArgumentException|java.nio.charset.CharacterCodingException ignored){return "";}
+        }
+        value=value.replaceAll("[\\p{Cntrl}&&[^\\n]]","").trim();
+        return value.length()<=4096?value:"";
+    }
+
+    static Feed fetch(Context ctx,String link,boolean subscription) throws Exception {
         if(subscription && Fixture.enabled)return Fixture.subscription(link);
         URL url=new URL(link);
         for(int hops=0;hops<4;hops++){
@@ -56,20 +77,30 @@ final class Core {
                 int status=c.getResponseCode();
                 if(status>=300&&status<400){url=new URL(url,c.getHeaderField("Location"));continue;}
                 if(status!=200)throw new IOException("HTTP "+status);
-                return read(c.getInputStream(),subscription?8*1024*1024:1024*1024).trim();
+                return new Feed(read(c.getInputStream(),subscription?8*1024*1024:1024*1024).trim(),
+                    subscription?c.getHeaderField("announce"):null);
             } finally { c.disconnect(); }
         }
         throw new IOException("Redirect limit");
     }
 
-    static List<Node> subscription(Context ctx,String link) throws Exception {
+    static final class Subscription {
+        final List<Node> nodes;
+        final String announcement;
+        Subscription(Feed feed) throws Exception {
+            nodes=parse(feed.body);
+            announcement=feed.announcement;
+        }
+    }
+
+    static Subscription subscription(Context ctx,String link) throws Exception {
         android.net.Uri uri=android.net.Uri.parse(link);
         if(!"json".equalsIgnoreCase(uri.getLastPathSegment())){
             // The share-link feed cannot represent Xray routing or balancers.
-            try{return parse(fetch(ctx,uri.buildUpon().appendPath("json").build().toString(),true));}
+            try{return new Subscription(fetch(ctx,uri.buildUpon().appendPath("json").build().toString(),true));}
             catch(Exception ignored){/* Older subscriptions only serve the original URL. */}
         }
-        return parse(fetch(ctx,link,true));
+        return new Subscription(fetch(ctx,link,true));
     }
 
     static final class Node {

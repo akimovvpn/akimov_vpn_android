@@ -8,12 +8,12 @@ final class Fixture {
             .put("address","127.0.0.1").put("port",port)));
         return proxy;
     }
-    static String subscription(String url) throws Exception {
-        if(url.equals("https://test.invalid/legacy"))return new JSONObject().put("remarks","Legacy")
-            .put("outbounds",new JSONArray().put(proxy("proxy",18888))).toString();
+    static Core.Feed subscription(String url) throws Exception {
+        if(url.equals("https://test.invalid/legacy"))return new Core.Feed(new JSONObject().put("remarks","Legacy")
+            .put("outbounds",new JSONArray().put(proxy("proxy",18888))).toString(),"Legacy notice");
         if(!url.equals("https://test.invalid/fixture/json?mode=1"))throw new java.io.IOException();
         JSONArray profiles=new JSONArray();
-        for(String name:new String[]{"🇪🇺 Auto WiFi / LTE ⭐","🇳🇱 Нидерланды","🇪🇪 Estonia BRIDGE","🇫🇮 Мост · Финляндия"}){
+        for(String name:new String[]{"🇪🇺 Auto WiFi / LTE ⭐","🇳🇱 Нидерланды","🇪🇪 Estonia BRIDGE","🇫🇮 Мост · Финляндия","Мосты НИЖЕ LTE","⚡ Ниже","🇩🇪 Германия · LTE"}){
             // A provider block on the second address must lose to a user override.
             JSONObject rule=new JSONObject().put("type","field").put("ip",new JSONArray().put("192.0.2.2")).put("outboundTag","block");
             JSONArray rules=new JSONArray().put(rule);
@@ -31,7 +31,9 @@ final class Fixture {
             outs.put(Core.outbound("blackhole","block"));
             profiles.put(profile);
         }
-        return new JSONObject().put("configs",profiles).toString();
+        String message="Новые серверы доступны во вкладке «Мосты».";
+        String header="base64:"+android.util.Base64.encodeToString(message.getBytes("UTF-8"),android.util.Base64.NO_WRAP);
+        return new Core.Feed(new JSONObject().put("configs",profiles).toString(),header);
     }
     static void failure(String detail){android.util.Log.w("Fixture",detail);}
 }

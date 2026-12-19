@@ -7,7 +7,7 @@ import Switch from '@/components/ui/Switch'
 import Segmented from '@/components/ui/Segmented'
 import Artwork from '@/components/Artwork'
 import {useI18n} from '@/lib/i18n'
-import {native,preferences,useVpn,SearchField} from './mobile'
+import {native,preferences,useVpn,SearchField,pingMode} from './mobile'
 
 const routes=['VPN','Direct','Block']
 function Badge({route}){
@@ -36,7 +36,9 @@ export default function Options(){
  const [route,selectRoute]=useState(''),[choosing,choose]=useState(false)
  const kinds={domain:tr('Домен','Domain'),full:tr('Точный домен','Exact domain'),ip:'IP / CIDR',geoip:'GeoIP',geosite:'GeoSite',regexp:tr('Регулярное выражение','Regular expression')}
  const modes={all:tr('Все приложения','All apps'),except:tr('Кроме выбранных','Except selected'),only:tr('Только выбранные','Only selected')}
+ const [ping,setPing]=useState(pingMode)
  const entries=[
+  ['theme','ui',tr('Интерфейс','UI')],
   ['traffic','connections',tr('Соединения','Connections')],
   ['settings','rules',tr('Правила маршрутизации','Routing rules')],
   ['devices','apps',tr('Приложения','Apps')],
@@ -91,6 +93,12 @@ export default function Options(){
    <section className="vpn-settings" data-page={page}>
     <div className="vpn-caption"><button onClick={close} aria-label={t('nav_back')}><ChevronLeft size={20}/></button><h2>{title}</h2></div>
     <div className="vpn-content">
+    {page==='ui'&&<>
+     <h3 className="ui-sec">{tr('Пинг серверов','Server ping')}</h3>
+     <Segmented label={tr('Пинг серверов','Server ping')} value={ping}
+      onChange={mode=>{localStorage.setItem('vpn.ping',mode);setPing(mode)}}
+      options={[{id:'numbers',label:tr('Числа','Numbers')},{id:'bars',label:tr('Полоски','Bars')}]}/>
+    </>}
     {page==='connections'&&<>
      <SearchField value={query} onChange={filter} placeholder={tr('Домен или IP-адрес','Domain or IP address')}/>
      <Segmented label={tr('Маршрут','Route')} value={route} onChange={selectRoute} options={['',...routes].map(id=>({id,label:id||tr('Все','All')}))}/>

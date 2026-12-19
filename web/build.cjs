@@ -32,23 +32,36 @@ patch('app/AppInner.tsx',[
  ['clearTokens(); qc.clear();','window.Akimov.logout(); clearTokens(); qc.clear();']
 ])
 patch('lib/api/client.ts',[['export function clearTokens(clearShared = true) {','$&\n  if(clearShared)window.Akimov.logout()']])
-patch('app/headers.tsx',[
- ['import { Bell, User }','import { ArrowLeft, Bell, User }'],
- ['aria-label={t("profile_title")}','aria-label={t(page === "profile" ? "nav_back" : "profile_title")}'],
- ['<User />','{page === "profile" ? <ArrowLeft /> : <User />}']
+// Keep the cabinet artwork, minus the mark printed on the purchase card.
+patch('art/pass.svg',[[/      <path d="M27 57[^\n]+\n      <circle cx="37"[^\n]+\n/,'']])
+patch('app/ReadyShell.tsx',[
+ ['from "./headers"','from "@/mobile"'],
+ ['<AppHeader page=', '<AppHeader back={goBack} page='],
+ ['{goBack && <button className="ui-iconbtn" onClick={goBack} aria-label={t("nav_back")}><ChevronLeft /></button>}',''],
+ [/\{\["home","profile"[\s\S]*?<CabinetNav[^}]+\}[^}]+\} \/>\}/,'']
 ])
-patch('app/ReadyShell.tsx',[[/\{\["home","profile"[\s\S]*?<CabinetNav[^}]+\}[^}]+\} \/>\}/,'']])
+patch('components/ui/Shell.tsx',[
+ ['const goBack = noBack ? null : onBack ?? back','const goBack = noBack ? null : onBack']
+])
 patch('components/BackButtonContext.tsx',[
  ['// Wire the Telegram', 'useEffect(()=>{window.androidBack=()=>{if(document.querySelector("#ui-confirm-title")){window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));return true}const t=topHandler();if(!t)return false;t.onBack();return true};return ()=>{delete window.androidBack}},[])\n  // Wire the Telegram']
 ])
 patch('pages/Home.tsx',[
- [/^/,'import { MobileHome, useDetails, DetailsBack, removed } from "@/mobile"\n'],
+ [/^/,'import { MobileHome, useDetails, removed } from "@/mobile"\n'],
  ['const shownId = subId !== undefined ? subId : localId','const shownId = subId ?? localId ?? Number(localStorage.getItem("vpn.last."+data?.id))'],
  ['const { t, lang } = useI18n()','const details=useDetails()\n  $&'],
  ['await deleteSubscription(target.id)','await deleteSubscription(target.id)\n      removed(data.id,target.id)'],
  ['    prefetchPage("connect")\n    void qc.prefetchQuery({ queryKey: ["connect-info", sub.id], queryFn: () => getConnectInfo(sub.id), staleTime: 120_000 })',''],
- ['  const tone = adding',"  if(!details)return <MobileHome {...{data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}}\n    metrics={<div className=\"v-metrics\">\n      {metric(\"traffic\",t(\"traffic\"),usedGb(sub),sub.traffic_gb,t(\"home_gb\"),noTrafficLimit,canAddTraffic)}\n      {metric(\"devices\",t(\"nav_devices\"),devData ? devices.length : undefined,sub.devices,\"\",noDeviceLimit,canAddDevices)}\n    </div>}>{limitSheet}</MobileHome>\n  const tone = adding"],
- ['    <Summary tone={tone}', '    <DetailsBack/>\n    <Summary tone={tone}']
+ ['  const tone = adding','  if(!details)return <MobileHome {...{data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}}/>\n  const tone = adding'],
+ ['enabled: !!sub,','enabled: details && !!sub,']
+])
+// Let the native snap finish before requesting a subscription or asking to disconnect.
+patch('components/ui/Swiper.tsx',[
+ ['nextLabel, arrows }','nextLabel, arrows, settleOnly = false, reset = 0 }'],
+ ['const frame =','const previousReset = useRef(reset)\n  const frame ='],
+ ['if (index === shown.current) return','if (index === shown.current && reset === previousReset.current) return\n    previousReset.current = reset'],
+ ['[index, goTo]', '[index, goTo, reset]'],
+ ['if (!navigating.current) frame.current', 'if (!settleOnly && !navigating.current) frame.current']
 ])
 patch('pages/Devices.tsx',[
  ['onSuccess: () => { qc.invalidateQueries({ queryKey: ["devices"] }); toast(t("device_deleted"))', 'onSuccess: (_,hwid) => { window.Akimov.removedDevice(String(subId),hwid); qc.invalidateQueries({ queryKey: ["devices"] }); toast(t("device_deleted"))']

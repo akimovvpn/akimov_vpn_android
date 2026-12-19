@@ -22,6 +22,7 @@ import org.json.*;
 public final class Main extends Activity {
     private static final String ORIGIN="https://akimov.bid";
     private static final String REPO="akimovvpn/akimov_vpn_android";
+    private String announcement="";
     private volatile String downloadUrl="";
     private WebView web;
     private SharedPreferences prefs;
@@ -197,7 +198,7 @@ public final class Main extends Activity {
         io.execute(()->{
             try{
                 // The latest stable endpoint omits beta releases.
-                JSONArray releases=new JSONArray(Core.fetch(this,"https://api.github.com/repos/"+REPO+"/releases?per_page=30",false));
+                JSONArray releases=new JSONArray(Core.fetch(this,"https://api.github.com/repos/"+REPO+"/releases?per_page=30",false).body);
                 long best=getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();
                 String url="";
                 for(int i=0;i<releases.length();i++){
@@ -222,18 +223,18 @@ public final class Main extends Activity {
         });
     }
     private synchronized void reset(){
-        generation.incrementAndGet();owner="";loading="";loadError="";nodes=Collections.emptyList();latency=new int[0];probing=false;
+        generation.incrementAndGet();owner="";announcement="";loading="";loadError="";nodes=Collections.emptyList();latency=new int[0];probing=false;
     }
     private synchronized void load(String id,String url){
         if(!id.equals(owner))reset();
         int epoch=generation.incrementAndGet();loading=id;loadError="";probing=false;
         io.execute(()->{
             try{
-                List<Core.Node> next=Core.subscription(this,url);
+                Core.Subscription next=Core.subscription(this,url);
                 synchronized(Main.this){
                     if(generation.get()!=epoch)return;
-                    owner=id;nodes=next;latency=new int[next.size()];loading="";
-                    Tunnel.log("Subscription refreshed · "+next.size());
+                    owner=id;nodes=next.nodes;announcement=next.announcement;latency=new int[nodes.size()];loading="";
+                    Tunnel.log("Subscription refreshed · "+nodes.size());
                 }
             }catch(Exception|LinkageError e){
                 synchronized(Main.this){
@@ -262,7 +263,7 @@ public final class Main extends Activity {
         JSONArray list=new JSONArray();
         for(int i=0;i<nodes.size();i++)list.put(nodes.get(i).info().put("ms",latency[i]));
         return new JSONObject().put("state",asking!=null?"starting":Tunnel.state).put("active",Tunnel.active).put("selected",Tunnel.selected)
-            .put("error",Tunnel.error).put("nodes",list).put("owner",owner).put("loading",loading)
+            .put("error",Tunnel.error).put("nodes",list).put("owner",owner).put("announcement",announcement).put("loading",loading)
             .put("version",getPackageManager().getPackageInfo(getPackageName(),0).versionName)
             .put("failed",loadError).put("pinging",probing).put("update",update).put("auto",prefs.getBoolean("auto",false)).toString();
     }

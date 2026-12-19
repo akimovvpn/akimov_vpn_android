@@ -78,10 +78,10 @@ public final class Tunnel extends VpnService {
         boolean ru=getSharedPreferences("vpn",0).getString("lang","ru").equals("ru");
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,Tunnel.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,"tunnel").setSmallIcon(R.drawable.key).setContentTitle("акимов vpn")
+        return new Notification.Builder(this,"tunnel").setSmallIcon(R.drawable.key).setContentTitle(getString(R.string.app_name))
             .setContentText(on?(ru?"VPN подключён":"VPN connected"):(ru?"Подключение…":"Connecting…"))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(new Notification.Action.Builder(null,ru?"Отключить":"Disconnect",stop).build()).build();
+            .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,R.drawable.disconnect),ru?"Отключить":"Disconnect",stop).build()).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         Request req=pending;
@@ -97,7 +97,7 @@ public final class Tunnel extends VpnService {
             if(req!=pending){state="idle";stopSelfResult(startId);return;}
             try{
                 if(prepare(this)!=null)throw new IOException();
-                Builder b=new Builder().setSession("акимов vpn").setMtu(1500)
+                Builder b=new Builder().setSession(getString(R.string.app_name)).setMtu(1500)
                     .addAddress("10.111.0.1",30).addAddress("fd11:1234:abcd::1",126)
                     .addRoute("0.0.0.0",0).addRoute("::",0);
                 String dns=req.prefs.optString("dns","");
