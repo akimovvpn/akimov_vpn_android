@@ -138,16 +138,10 @@ function Ping({ms,bars}){
 // Only relabel the aggregate WiFi/LTE profile. Keep names and keys intact for routing.
 const isAuto=(name:string)=>/^auto\s+wi[\s‑-]?fi\s*\/\s*lte(?:\s*[⭐★🌟]\uFE0F?)?$/iu.test(name.replace(flag,'').trim())
 const displayName=node=>isAuto(node.name)?'Авто':node.name.replace(flag,'').trim()
-function AutoIcon(){
- return <svg className="vpn-auto-icon" viewBox="0 0 40 40" width="36" height="36" fill="none" aria-hidden="true">
-  <path d="M8 28h3c8 0 9-16 17-16h4m-5-5 5 5-5 5M8 12h3c3 0 4 2 6 5m6 6c2 3 3 5 6 5h3m-5-5 5 5-5 5"
-    stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
- </svg>
-}
 function Location({node}){
  const mark=node.name.match(flag)?.[0]
  const [name,...rest]=displayName(node).split(/\s*[|·—]\s*/)
- return <><span className="vpn-flag">{isAuto(node.name)?<AutoIcon/>:mark||<Artwork name="server" size={34}/>}</span>
+ return <><span className="vpn-flag">{isAuto(node.name)?<Artwork name="bolt" size={38}/>:mark||<Artwork name="server" size={34}/>}</span>
   <span className="ui-item-body"><b>{name||'VPN'}</b>{rest.length>0&&<small>{rest.join(' · ')}</small>}</span></>
 }
 export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}){

@@ -90,7 +90,7 @@ async function run(){
     shell('am','start','-W','-a','android.intent.action.VIEW','-d','akimov://subscription/'+id,'-p',pkg)
     await until(async()=>(await status()).owner==='1:'+id,'Deep link did not select the owned plan')
   }
-  await until(()=>ev('document.querySelector(".vpn-server b")?.textContent==="Авто"&&!!document.querySelector(".vpn-server .vpn-auto-icon")'),'Auto profile missing')
+  await until(()=>ev('document.querySelector(".vpn-server b")?.textContent==="Авто"&&document.querySelector(".vpn-server .vpn-flag img")?.naturalWidth>0'),'Auto profile missing')
   await ev('localStorage.setItem("down","1");localStorage.removeItem("vpn.options")')
   await delay(800)
   assert.ok(await ev('parseFloat(getComputedStyle(document.querySelector(".ak-bar")).paddingTop)>0'),'Header lost its status bar inset')
@@ -136,6 +136,7 @@ async function run(){
   assert.ok(await ev('!!document.querySelector(".vpn-tools .vpn-all")&&!document.querySelector(".vpn-scope,.vpn-tools .lucide-chevron-down")'))
   await click('.vpn-server')
   await until(()=>ev('document.querySelectorAll(".vpn-picker .vpn-ping-one").length===7'),'Missing individual ping buttons')
+  assert.ok(await ev('document.querySelector(".picked .vpn-flag img")?.src===document.querySelector(".vpn-server .vpn-flag img").src'),'Auto artwork differs between home and picker')
   assert.ok(await ev('!!document.querySelector(".picked [aria-current=true]")&&!document.querySelector(".picked .lucide-check")'))
   assert.ok(await ev('document.querySelectorAll(".vpn-location .vpn-ping-one + [aria-pressed]").length===7'))
   await checkOne('.vpn-location:nth-child(1) .vpn-ping-one',0)

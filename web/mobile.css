@@ -70,7 +70,6 @@ html:root :is(input,textarea,button,select){font-family:AppOnest,sans-serif}
 .vpn-server b,.vpn-location b{font-size:16px;font-weight:620;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .vpn-server small,.vpn-location small{font-size:13px;margin-top:3px;color:var(--ml-text-3);display:block}
 .vpn-server>svg{margin-left:auto;flex:none}
-.vpn-auto-icon{border-radius:12px;color:#073e38;background:linear-gradient(145deg,#c7ff9a,#72e8be 58%,#42bcc0);box-shadow:inset 0 1px 2px #ffffffda,inset 0 -2px 3px #18786240}
 .vpn-location b{white-space:normal;overflow-wrap:anywhere;line-height:1.22}
 .vpn-location button:first-child small:not(.vpn-ms){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vpn-flag{font-family:Flags,AppOnest,sans-serif;font-size:37px;display:grid;place-items:center;width:43px;overflow:hidden;flex:none}
