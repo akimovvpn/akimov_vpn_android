@@ -1,0 +1,11 @@
+Akimov VPN for Android
+Xray-core 676eaf66f8f0, MPL-2.0, unchanged as distributed with libXray.
+Source: https://github.com/XTLS/Xray-core/tree/676eaf66f8f0
+libXray v26.11.9, MIT. https://github.com/XTLS/libXray/releases/tag/v26.11.9
+GeoIP / GeoSite data: https://github.com/Loyalsoldier/v2ray-rules-dat/releases/tag/202612182203
+Onest: OFL, see www/fonts/Onest-OFL.txt.
+Country flags: Twemoji (CC BY 4.0, Twitter and other contributors). https://github.com/twitter/twemoji
+Icons: Lucide https://lucide.dev/license
+React: https://github.com/facebook/react (MIT).
+TanStack Query: https://github.com/TanStack/query (MIT).
+Axios: https://github.com/axios/axios (MIT).

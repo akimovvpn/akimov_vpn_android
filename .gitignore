@@ -1,0 +1,17 @@
+.tools/
+out/
+*.jks
+*.apk
+*.idsig
+
+
+*.p12
+*.pfx
+*.keystore
+*.key
+*.dpapi
+*.sealed.json
+.env*
+local.properties
+node_modules/
+tests/preview.cjs

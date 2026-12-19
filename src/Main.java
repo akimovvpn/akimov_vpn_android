@@ -1,0 +1,276 @@
+package bid.akimov.vpn;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.*;
+import android.graphics.Color;
+import android.net.*;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.webkit.*;
+import android.widget.Toast;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import org.json.*;
+
+public final class Main extends Activity {
+    private static final String ORIGIN="https://akimov.bid";
+    private static final String REPO="akimovvpn/akimov_vpn_android";
+    private volatile String downloadUrl="";
+    private WebView web;
+    private SharedPreferences prefs;
+    private final ExecutorService io=Executors.newFixedThreadPool(3);
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private volatile List<Core.Node> nodes=Collections.emptyList();
+    private volatile String owner="",loading="",loadError="",update="",deep="";
+    private volatile int[] latency=new int[0];
+    private volatile boolean probing;
+    private final AtomicInteger generation=new AtomicInteger();
+    private Tunnel.Request asking;
+    private byte[] export;
+    private ValueCallback<Uri[]> chooser;
+
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        prefs=getSharedPreferences("vpn",0);
+        link(getIntent());
+        web=new WebView(this);
+        web.setBackgroundColor(Color.rgb(9,10,9));
+        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        frame.addView(web);
+        frame.setOnApplyWindowInsetsListener((v,in)->{
+            v.setPadding(in.getSystemWindowInsetLeft(),in.getSystemWindowInsetTop(),in.getSystemWindowInsetRight(),in.getSystemWindowInsetBottom());
+            return in.consumeSystemWindowInsets();
+        });
+        setContentView(frame);
+        WebSettings s=web.getSettings();
+        s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setSupportMultipleWindows(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
+        web.addJavascriptInterface(new Bridge(),"Akimov");
+        if(Fixture.enabled)WebView.setWebContentsDebuggingEnabled(true);
+        web.setWebChromeClient(new WebChromeClient(){
+            public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> c,FileChooserParams p){
+                if(chooser!=null)chooser.onReceiveValue(null);
+                chooser=c;
+                Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+                try{startActivityForResult(i,5);}catch(Exception e){chooser=null;c.onReceiveValue(null);}
+                return true;
+            }
+        });
+        web.setWebViewClient(new WebViewClient(){
+            public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
+                if(req.isForMainFrame())external(req.getUrl());
+                return true;
+            }
+            public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest req){
+                Uri uri=req.getUrl();
+                String path=uri.getPath();
+                if(!"https".equals(uri.getScheme())||!"akimov.bid".equals(uri.getAuthority())||path==null||path.contains(".."))return denied();
+                if(!req.isForMainFrame()&&path.startsWith("/api/v1/"))return Fixture.enabled?denied():null;
+                if(req.isForMainFrame())path="/index.html";
+                if(!path.matches("/[\\w/.-]+"))return denied();
+                String mime=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":
+                    path.endsWith(".svg")?"image/svg+xml":path.endsWith(".woff2")?"font/woff2":path.endsWith(".ttf")?"font/ttf":
+                    path.endsWith(".html")?"text/html":"image/png";
+                try{
+                    Map<String,String> h=new HashMap<>();
+                    h.put("Cache-Control","no-store");h.put("X-Content-Type-Options","nosniff");
+                    h.put("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'");
+                    return new WebResourceResponse(mime,"UTF-8",200,"OK",h,getAssets().open("www"+path));
+                }catch(IOException e){return denied();}
+            }
+        });
+        web.loadUrl(ORIGIN+"/");
+        if(prefs.getBoolean("auto",false))checkUpdate();
+    }
+    private WebResourceResponse denied(){
+        return new WebResourceResponse("text/plain","UTF-8",403,"Unavailable",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
+    }
+    private void external(Uri uri){
+        if(!"https".equals(uri.getScheme())&&!"tg".equals(uri.getScheme()))return;
+        try{startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));}
+        catch(ActivityNotFoundException e){Toast.makeText(this,"No browser / Нет браузера",Toast.LENGTH_SHORT).show();}
+    }
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);link(i);}
+    private void link(Intent i){
+        Uri u=i.getData();if(u==null)return;
+        String raw=u.toString();
+        if(raw.matches("akimov://(profile|home)/?"))deep=u.getHost();
+        else if(raw.matches("(akimov://subscription/|https://akimov\\.bid/app/subscription/)[1-9][0-9]{0,15}"))deep=u.getLastPathSegment();
+        else if(raw.startsWith("akimovvpn://oauth/callback?")&&raw.length()<16384)deep=raw;
+    }
+    @Override public void onBackPressed(){
+        web.evaluateJavascript("window.androidBack?.()===true",handled->{
+            if(!"true".equals(handled))moveTaskToBack(true);
+        });
+    }
+    @Override protected void onDestroy(){
+        generation.incrementAndGet();io.shutdownNow();
+        if(chooser!=null)chooser.onReceiveValue(null);
+        web.removeJavascriptInterface("Akimov");web.destroy();super.onDestroy();
+    }
+    private void connect(Tunnel.Request req){
+        if(!req.id.equals(owner)||!nodes.contains(req.node))return;
+        try{
+            Intent permission=VpnService.prepare(this);
+            if(permission!=null){asking=req;startActivityForResult(permission,3);return;}
+            Tunnel.pending=req;Tunnel.state="starting";Tunnel.error="";
+            startForegroundService(new Intent(this,Tunnel.class));
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED&&!prefs.contains("asked")){
+                prefs.edit().putBoolean("asked",true).apply();
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},7);
+            }
+        }catch(Exception e){Tunnel.state="idle";Tunnel.error="permission";}
+    }
+    @Override public void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==3){
+            Tunnel.Request r=asking;asking=null;
+            if(result==RESULT_OK&&r!=null)connect(r);else Tunnel.error="permission";
+        }else if(request==4&&export!=null){
+            byte[] bytes=export;export=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null){
+                Uri dst=data.getData();
+                io.execute(()->{
+                    try(OutputStream o=getContentResolver().openOutputStream(dst,"wt")){o.write(bytes);}
+                    catch(Exception e){Tunnel.error="save";}
+                });
+            }
+        }else if(request==5&&chooser!=null){
+            Uri uri=data==null?null:data.getData();
+            chooser.onReceiveValue(result==RESULT_OK&&uri!=null&&"content".equals(uri.getScheme())?new Uri[]{uri}:null);
+            chooser=null;
+        }
+    }
+    private void checkUpdate(){
+        if("checking".equals(update))return;
+        update="checking";
+        io.execute(()->{
+            try{
+                // The latest stable endpoint omits beta releases.
+                JSONArray releases=new JSONArray(Core.fetch(this,"https://api.github.com/repos/"+REPO+"/releases?per_page=30",false));
+                long best=getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();
+                String url="";
+                for(int i=0;i<releases.length();i++){
+                    JSONObject r=releases.getJSONObject(i);
+                    String tag=r.optString("tag_name");
+                    if(r.optBoolean("draft")||!tag.matches("(0|[1-9][0-9]{0,3})(\\.(0|[1-9][0-9]{0,2})){2}"))continue;
+                    String[] parts=tag.split("\\.");
+                    int major=Integer.parseInt(parts[0]);
+                    if(major>2099)continue;
+                    long code=major*1000000L+Integer.parseInt(parts[1])*1000L+Integer.parseInt(parts[2]);
+                    if(code<=best)continue;
+                    String apk="akimov-vpn-"+tag+".apk";
+                    JSONArray assets=r.getJSONArray("assets");
+                    for(int j=0;j<assets.length();j++)if(apk.equals(assets.getJSONObject(j).optString("name"))){
+                        best=code;
+                        url="https://github.com/"+REPO+"/releases/download/"+tag+"/"+apk;
+                    }
+                }
+                downloadUrl=url;
+                update=url.isEmpty()?"current":"available";
+            }catch(Exception e){update="unavailable";}
+        });
+    }
+    private synchronized void reset(){
+        generation.incrementAndGet();owner="";loading="";loadError="";nodes=Collections.emptyList();latency=new int[0];probing=false;
+    }
+    private synchronized void load(String id,String url){
+        if(!id.equals(owner))reset();
+        int epoch=generation.incrementAndGet();loading=id;loadError="";probing=false;
+        io.execute(()->{
+            try{
+                List<Core.Node> next=Core.parse(Core.fetch(this,url,true));
+                synchronized(Main.this){
+                    if(generation.get()!=epoch)return;
+                    owner=id;nodes=next;latency=new int[next.size()];loading="";
+                    Tunnel.log("Subscription refreshed · "+next.size());
+                }
+            }catch(Exception|LinkageError e){
+                synchronized(Main.this){
+                    if(generation.get()!=epoch)return;
+                    loading="";loadError=id;Tunnel.log("Refresh failed · "+e.getClass().getSimpleName());
+                }
+            }
+        });
+    }
+    private synchronized void ping(){
+        if(probing||nodes.isEmpty())return;
+        probing=true;int epoch=generation.get();List<Core.Node> list=nodes;
+        latency=new int[list.size()];
+        ResultReceiver cb=new ResultReceiver(ui){
+            protected void onReceiveResult(int idx,Bundle data){
+                synchronized(Main.this){
+                    if(generation.get()!=epoch)return;
+                    if(idx==-1){probing=false;for(int i=0;i<latency.length;i++)if(latency[i]==0)latency[i]=-1;}
+                    else if(idx<latency.length)latency[idx]=data.getInt("ms");
+                }
+            }
+        };
+        io.execute(()->{try{Probes.start(this,list,cb);}catch(Exception e){Fixture.failure(e.toString());cb.send(-1,Bundle.EMPTY);}});
+    }
+    private synchronized String snapshot()throws Exception{
+        JSONArray list=new JSONArray();
+        for(int i=0;i<nodes.size();i++)list.put(nodes.get(i).info().put("ms",latency[i]));
+        return new JSONObject().put("state",Tunnel.state).put("active",Tunnel.active).put("selected",Tunnel.selected)
+            .put("error",Tunnel.error).put("nodes",list).put("owner",owner).put("loading",loading)
+            .put("version",getPackageManager().getPackageInfo(getPackageName(),0).versionName)
+            .put("failed",loadError).put("pinging",probing).put("update",update).put("auto",prefs.getBoolean("auto",false)).toString();
+    }
+    public final class Bridge {
+        @JavascriptInterface public String snapshot(){try{return Main.this.snapshot();}catch(Exception e){return "{}";}}
+        @JavascriptInterface public String takeLink(){String d=deep;deep="";return d;}
+        @JavascriptInterface public void open(String url){ui.post(()->external(Uri.parse(url)));}
+        @JavascriptInterface public void removedDevice(String id,String hwid){
+            if(Tunnel.active.endsWith(":"+id)&&hwid.equals(Settings.Secure.getString(getContentResolver(),Settings.Secure.ANDROID_ID))){
+                reset();stop();
+            }
+        }
+        @JavascriptInterface public void clearError(){Tunnel.error="";}
+        @JavascriptInterface public void stop(){ui.post(()->{asking=null;Tunnel.stop(Main.this);});}
+        @JavascriptInterface public void logout(){reset();stop();synchronized(Tunnel.class){Tunnel.events.clear();}}
+        @JavascriptInterface public void refresh(String id,String url){
+            if(id.matches("-?[0-9]+:[1-9][0-9]*")&&url.startsWith("https://"))load(id,url);
+        }
+        @JavascriptInterface public void ping(){Main.this.ping();}
+        @JavascriptInterface public void start(String id,String key,String config,String lang){
+            try{
+                for(Core.Node n:nodes)if(id.equals(owner)&&n.key.equals(key)){
+                    Tunnel.Request req=new Tunnel.Request(id,n,new JSONObject(config));
+                    prefs.edit().putString("lang",lang).apply();
+                    ui.post(()->connect(req));return;
+                }
+            }catch(Exception ignored){}
+            Tunnel.error="start";
+        }
+        @JavascriptInterface public String applications(){
+            JSONArray arr=new JSONArray();
+            PackageManager pm=getPackageManager();
+            Set<String> seen=new HashSet<>();
+            for(ResolveInfo info:pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)){
+                String name=info.activityInfo.packageName;
+                if(name.equals(getPackageName())||!seen.add(name))continue;
+                try{arr.put(new JSONObject().put("id",name).put("name",info.loadLabel(pm).toString()));}catch(JSONException ignored){}
+            }
+            return arr.toString();
+        }
+        @JavascriptInterface public String connections(){return Tunnel.connections(Main.this).toString();}
+        @JavascriptInterface public String log(){return Tunnel.markdown();}
+        @JavascriptInterface public void save(){ui.post(()->{
+            export=Tunnel.markdown().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/markdown").putExtra(Intent.EXTRA_TITLE,"akimov-vpn.md"),4);}
+            catch(ActivityNotFoundException e){Tunnel.error="save";}
+        });}
+        @JavascriptInterface public void updates(boolean enabled){prefs.edit().putBoolean("auto",enabled).apply();}
+        @JavascriptInterface public void check(){checkUpdate();}
+        @JavascriptInterface public void download(){if(update.equals("available"))open(downloadUrl);}
+    }
+}

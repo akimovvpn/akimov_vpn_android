@@ -1,0 +1,185 @@
+package bid.akimov.vpn;
+
+import android.content.Context;
+import android.os.Build;
+import android.provider.Settings;
+import java.io.*;
+import java.util.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import libXray.LibXray;
+import org.json.*;
+
+final class Core {
+    static Object call(String method, JSONObject args) throws Exception {
+        JSONObject req=new JSONObject().put("apiVersion",3).put("method",method).put("payload",args);
+        JSONObject res=new JSONObject(LibXray.invoke(req.toString()));
+        if(!res.optBoolean("success")){
+            // Core errors can contain credentials. Never forward them to the UI or logcat.
+            Fixture.failure(res.optString("error"));
+            throw new IOException("Xray: "+method);
+        }
+        return res.opt("data");
+    }
+
+    static String read(InputStream stream,int max) throws IOException {
+        try(InputStream in=stream; ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[16384];
+            int n;
+            while((n=in.read(buf))!=-1){
+                if(out.size()+n>max)throw new IOException("Response too large");
+                out.write(buf,0,n);
+            }
+            return out.toString("UTF-8");
+        }
+    }
+
+    static String fetch(Context ctx,String link,boolean subscription) throws Exception {
+        if(subscription && Fixture.enabled)return Fixture.subscription(link);
+        URL url=new URL(link);
+        for(int hops=0;hops<4;hops++){
+            if(!url.getProtocol().equals("https")||url.getUserInfo()!=null||url.getHost().isEmpty())throw new IOException();
+            HttpsURLConnection c=(HttpsURLConnection)url.openConnection();
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setUseCaches(false);
+                c.setConnectTimeout(6000); c.setReadTimeout(10000);
+                c.setRequestProperty("Accept","application/json, text/plain");
+                c.setRequestProperty("User-Agent","AkimovVPN/"+ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionName+" (Android; Xray)");
+                if(subscription){
+                    c.setRequestProperty("x-hwid",Settings.Secure.getString(ctx.getContentResolver(),Settings.Secure.ANDROID_ID));
+                    c.setRequestProperty("x-device-os","Android");
+                    c.setRequestProperty("x-ver-os",Build.VERSION.RELEASE);
+                    c.setRequestProperty("x-device-model",Build.MODEL.replaceAll("[^ -~]",""));
+                }
+                int status=c.getResponseCode();
+                if(status>=300&&status<400){url=new URL(url,c.getHeaderField("Location"));continue;}
+                if(status!=200)throw new IOException("HTTP "+status);
+                return read(c.getInputStream(),subscription?8*1024*1024:1024*1024).trim();
+            } finally { c.disconnect(); }
+        }
+        throw new IOException("Redirect limit");
+    }
+
+    static final class Node {
+        final JSONObject source;
+        final String label,tag,key;
+        final int index;
+        Node(JSONObject src,int idx) throws Exception {
+            source=src; index=idx;
+            JSONObject out=src.getJSONArray("outbounds").getJSONObject(idx);
+            tag=out.optString("tag","proxy");
+            String title=src.optString("remarks",src.optString("name",out.optString("remarks",tag))).trim();
+            label=title.isEmpty()?"VPN":title.substring(0,Math.min(140,title.length()));
+            key=UUID.nameUUIDFromBytes((label+"\n"+tag+"\n"+idx).getBytes(StandardCharsets.UTF_8)).toString();
+        }
+        JSONObject info() throws Exception {return new JSONObject().put("name",label).put("key",key);}
+    }
+
+    static boolean proxy(String p){
+        return Arrays.asList("vless","vmess","shadowsocks","trojan","hysteria","hysteria2","wireguard","socks","http","tuic").contains(p.toLowerCase(Locale.ROOT));
+    }
+
+    static List<Node> parse(String text) throws Exception {
+        text=text.replace("\uFEFF","").trim();
+        boolean json=text.startsWith("[")||text.startsWith("{");
+        if(!json&&!text.contains("://")){
+            try{
+                String decoded=new String(android.util.Base64.decode(text,android.util.Base64.DEFAULT),StandardCharsets.UTF_8).trim();
+                if(decoded.startsWith("[")||decoded.startsWith("{")||decoded.contains("://"))text=decoded;
+            }catch(IllegalArgumentException ignored){}
+        }
+        JSONArray list=new JSONArray();
+        boolean links=false;
+        if(text.startsWith("["))list=new JSONArray(text);
+        else if(text.startsWith("{"))list.put(new JSONObject(text));
+        else {list.put(call("convertShareLinksToXrayJson",new JSONObject().put("text",text)));links=true;}
+        List<Node> nodes=new ArrayList<>();
+        for(int n=0;n<list.length();n++){
+            JSONObject src=list.optJSONObject(n);
+            JSONArray outs=src==null?null:src.optJSONArray("outbounds");
+            if(outs==null)continue;
+            for(int i=0;i<outs.length();i++){
+                JSONObject o=outs.getJSONObject(i);
+                if(!proxy(o.optString("protocol")))continue;
+                nodes.add(new Node(src,i));
+                // One full JSON profile may contain fallback or chained outbounds.
+                if(!links&&(src.has("routing")||src.has("remarks")||src.has("balancers")))break;
+            }
+        }
+        if(nodes.isEmpty()||nodes.size()>500)throw new IOException("Profile count");
+        return nodes;
+    }
+
+    static JSONObject outbound(String protocol,String tag) throws JSONException {
+        return new JSONObject().put("protocol",protocol).put("tag",tag).put("settings",new JSONObject());
+    }
+    static String findOrAdd(JSONArray outs,String protocol,String fallback) throws JSONException {
+        for(int i=0;i<outs.length();i++){
+            JSONObject o=outs.getJSONObject(i);
+            if(protocol.equals(o.optString("protocol"))){
+                if(o.optString("tag").isEmpty())o.put("tag",fallback);
+                return o.getString("tag");
+            }
+        }
+        outs.put(outbound(protocol,fallback));return fallback;
+    }
+
+    static synchronized String geo(Context ctx) throws IOException {
+        File dir=ctx.getFilesDir();
+        for(String name:new String[]{"geoip.dat","geosite.dat"}){
+            File file=new File(dir,name);
+            if(file.exists())continue;
+            File tmp=File.createTempFile("geo",".tmp",dir);
+            try(InputStream in=ctx.getAssets().open(name);FileOutputStream o=new FileOutputStream(tmp)){
+                byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)o.write(b,0,n);
+            }
+            if(!tmp.renameTo(file))throw new IOException();
+        }
+        return dir.getPath();
+    }
+
+    static JSONObject tunnel(Node node,JSONObject prefs,String dir,int fd,String access) throws Exception {
+        JSONObject src=new JSONObject(node.source.toString());
+        JSONObject config=new JSONObject();
+        for(String k:new String[]{"dns","routing","policy","fakedns","observatory","burstObservatory","stats"})
+            if(src.has(k))config.put(k,src.get(k));
+        JSONObject chosen=src.getJSONArray("outbounds").getJSONObject(node.index);
+        if(chosen.optString("tag").isEmpty())chosen.put("tag","proxy");
+        JSONArray outs=new JSONArray().put(chosen);
+        JSONArray originals=src.getJSONArray("outbounds");
+        for(int i=0;i<originals.length();i++)if(i!=node.index)outs.put(originals.get(i));
+        String direct=findOrAdd(outs,"freedom","ak-direct"),block=findOrAdd(outs,"blackhole","ak-block");
+        JSONObject routing=config.optJSONObject("routing");
+        if(routing==null)routing=new JSONObject();
+        JSONArray existing=routing.optJSONArray("rules"),rules=new JSONArray();
+        String dns=prefs.optString("dns","").trim();
+        if(!dns.isEmpty())config.put("dns",new JSONObject().put("servers",new JSONArray().put(dns)));
+        if(config.has("dns")){
+            String dnsTag=findOrAdd(outs,"dns","ak-dns");
+            rules.put(new JSONObject().put("type","field").put("ip",new JSONArray().put("10.111.0.2")).put("port","53").put("outboundTag",dnsTag));
+            rules.put(new JSONObject().put("type","field").put("ip",new JSONArray().put("10.111.0.2")).put("outboundTag",block));
+        }
+        JSONArray user=prefs.optJSONArray("rules");
+        for(int i=0;user!=null&&i<user.length();i++){
+            JSONObject u=user.getJSONObject(i);
+            String kind=u.getString("kind"),value=u.getString("value").trim(),target=u.getString("target");
+            boolean ip=kind.equals("ip")||kind.equals("geoip");
+            if(!kind.equals("ip")&&!kind.equals("domain"))value=kind+":"+value;
+            else if(kind.equals("domain")&&!value.contains(":"))value="domain:"+value;
+            String tag=target.equals("direct")?direct:target.equals("block")?block:chosen.getString("tag");
+            rules.put(new JSONObject().put("type","field").put(ip?"ip":"domain",new JSONArray().put(value)).put("outboundTag",tag));
+        }
+        if(existing!=null)for(int i=0;i<existing.length();i++)rules.put(existing.get(i));
+        config.put("routing",routing.put("rules",rules)).put("outbounds",outs);
+        JSONObject sniff=new JSONObject().put("enabled",true).put("routeOnly",true)
+            .put("destOverride",new JSONArray(Arrays.asList("http","tls","quic","fakedns")));
+        JSONObject inbound=outbound("tun","tun-in").put("sniffing",sniff);
+        inbound.getJSONObject("settings").put("mtu",1500).put("name","akimov");
+        config.put("inbounds",new JSONArray().put(inbound));
+        config.put("env",new JSONObject().put("xray.tun.fd",Integer.toString(fd)).put("xray.location.asset",dir));
+        config.put("log",new JSONObject().put("loglevel","warning").put("error","none").put("access",access));
+        return config;
+    }
+}
