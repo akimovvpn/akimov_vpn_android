@@ -34,6 +34,7 @@ final class Diagnostics {
     private final AtomicBoolean queued=new AtomicBoolean();
     private final FileObserver watch;
     private final ArrayList<String> pending=new ArrayList<>();
+    private int scheduled;
     private Map<String,String> routes;
     private boolean closed,reported;
     final File access,info;
@@ -65,7 +66,7 @@ final class Diagnostics {
         History.end(session);
         // A new tunnel can start immediately using its own files.
         History.post(()->{
-            try{drain();finish();}
+            try{drain();finish(pending.size());}
             finally{closed=true;info.delete();access.delete();}
         });
     }
@@ -74,6 +75,12 @@ final class Diagnostics {
         try{
             infoPos=read(info,infoPos,true);
             accessPos=read(access,accessPos,false);
+            if(scheduled==0&&!pending.isEmpty()){
+                // Only flush the lines that were already here when this timer started.
+                // New arrivals need their own window for the dispatcher log to catch up.
+                scheduled=pending.size();
+                History.later(this::flushBatch,120);
+            }
         }catch(IOException|RuntimeException ex){
             if(!reported){reported=true;History.event("Log reader · "+ex.getClass().getSimpleName());}
         }
@@ -90,11 +97,7 @@ final class Diagnostics {
             for(int i=0;i<size;i++)if(data[i]=='\n'){
                 String line=new String(data,start,i-start,"UTF-8").trim();
                 if(general)parse(line);
-                else{
-                    // The two Xray writers can arrive out of order.
-                    if(pending.isEmpty())History.later(this::finish,120);
-                    pending.add(line);
-                }
+                else pending.add(line);
                 start=i+1;
             }
             pos+=start==0&&size==262144?size:start;
@@ -124,8 +127,17 @@ final class Diagnostics {
     private void forget(Flow f){
         ids.remove(f.id,f);sockets.remove(f.key,f);
     }
-    private void finish(){
-        for(String line:pending){
+    private void flushBatch(){
+        if(closed)return;
+        // A FileObserver event may still be queued behind this callback.
+        drain();
+        finish(scheduled);
+        scheduled=pending.size();
+        if(scheduled>0)History.later(this::flushBatch,120);
+    }
+    private void finish(int count){
+        List<String> batch=pending.subList(0,count);
+        for(String line:batch){
             Matcher m=ACCEPT.matcher(line);
             if(!m.find())continue;
             String from=m.group(1),to=m.group(3),tag=m.group(4);
@@ -143,7 +155,7 @@ final class Diagnostics {
             row.put("session",session);
             History.add(row);
         }
-        pending.clear();
+        batch.clear();
     }
     private static InetSocketAddress endpoint(Matcher match)throws Exception{
         return new InetSocketAddress(android.net.InetAddresses.parseNumericAddress(match.group(2)),Integer.parseInt(match.group(3)));

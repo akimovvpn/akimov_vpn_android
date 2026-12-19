@@ -1,33 +1,43 @@
-# Regenerate the Android bitmaps with PowerShell 7 on Windows.
-# Use the same silhouette on devices showing the launcher and those tinting the small icon.
+# Reuse the cabinet artwork. No hand-drawn Android approximation.
 using namespace System.Drawing
 using namespace System.Drawing.Drawing2D
+param([string]$Assets="$PSScriptRoot/../../../../akimov_cabinet_bot/assets")
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
-$dir=New-Item -ItemType Directory -Force "$PSScriptRoot/../res/drawable-xxxhdpi"
-function Write-AkimovMark([string]$name,[int]$pixels,[float]$scale,[Color]$color) {
-    $canvas=[Bitmap]::new($pixels,$pixels)
-    $g=[Graphics]::FromImage($canvas)
-    $pen=[Pen]::new($color,5.2)
-    $brush=[SolidBrush]::new($color)
-    try {
-        $g.SmoothingMode=[SmoothingMode]::AntiAlias
-        $g.TranslateTransform($pixels/2,$pixels/2)
-        $g.ScaleTransform($scale,$scale)
-        $pen.StartCap=$pen.EndCap=[LineCap]::Round
-        # Separate the four strokes and dot even after the notification shade downsamples them.
-        $g.DrawLine($pen,-19,14,-15,1)
-        $g.DrawLine($pen,-8,14,-0.5,-10.5)
-        $g.DrawLine($pen,7,1,11.6,-14)
-        $g.DrawLine($pen,14,14,20,-5.6)
-        $g.FillEllipse($brush,0.4,11.4,5.2,5.2)
-        $canvas.Save((Join-Path $dir "$name.png"),[Imaging.ImageFormat]::Png)
-    } finally {
-        $g.Dispose()
-        $canvas.Dispose()
-        $pen.Dispose()
-        $brush.Dispose()
+$res="$PSScriptRoot/../res"
+New-Item -ItemType Directory -Force "$res/drawable-nodpi","$res/drawable-xxxhdpi"|Out-Null
+Copy-Item -LiteralPath "$Assets/web/public/apple-touch-icon.png" -Destination "$res/drawable-nodpi/cabinet_icon.png" -Force
+
+# SystemUI tints the notification alpha mask. Fit the transparent cabinet logo
+# into the 24dp box without changing the proportions or drawing another layer.
+$logo=[Bitmap]::new((Resolve-Path "$Assets/bot/logo.png").Path)
+$mask=[Bitmap]::new(96,96)
+$g=[Graphics]::FromImage($mask)
+try {
+    $left=$logo.Width; $top=$logo.Height; $right=$bottom=-1
+    for($y=0;$y -lt $logo.Height;$y++){
+        for($x=0;$x -lt $logo.Width;$x++){
+            if(!$logo.GetPixel($x,$y).A){continue}
+            if($x -lt $left){$left=$x}
+            if($y -lt $top){$top=$y}
+            if($x -gt $right){$right=$x}
+            if($y -gt $bottom){$bottom=$y}
+        }
     }
+    if($right -lt $left -or $logo.GetPixel(0,0).A){throw 'Expected transparent cabinet logo'}
+    $w=$right-$left+1; $h=$bottom-$top+1
+    $s=84.0/[Math]::Max($w,$h)
+    $g.InterpolationMode=[InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode=[PixelOffsetMode]::HighQuality
+    $g.DrawImage($logo,[RectangleF]::new(48-($left+$w/2)*$s,48-($top+$h/2)*$s,$logo.Width*$s,$logo.Height*$s))
+    for($y=0;$y -lt 96;$y++){
+        for($x=0;$x -lt 96;$x++){
+            $mask.SetPixel($x,$y,[Color]::FromArgb($mask.GetPixel($x,$y).A,[Color]::White))
+        }
+    }
+    $mask.Save("$res/drawable-xxxhdpi/vpn_status.png",[Imaging.ImageFormat]::Png)
+} finally {
+    $g.Dispose()
+    $logo.Dispose()
+    $mask.Dispose()
 }
-Write-AkimovMark akimov_mark 432 5 ([Color]::FromArgb(9,24,20))
-Write-AkimovMark vpn_status 96 1.94 ([Color]::White)

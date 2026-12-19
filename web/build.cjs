@@ -46,14 +46,46 @@ patch('components/ui/Shell.tsx',[
 patch('components/BackButtonContext.tsx',[
  ['// Wire the Telegram', 'useEffect(()=>{window.androidBack=()=>{if(document.querySelector("#ui-confirm-title")){window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));return true}const t=topHandler();if(!t)return false;t.onBack();return true};return ()=>{delete window.androidBack}},[])\n  // Wire the Telegram']
 ])
+// Reuse the cabinet's quota controls, full-slot alert and device preview in both views.
+const usage=read(root+'/src/pages/Home.tsx').match(/<div className="v-metrics">[\s\S]*?<SmoothHeight>\{deviceList\}<\/SmoothHeight>/)?.[0]
+if(!usage)throw Error('Cabinet subscription details changed')
 patch('pages/Home.tsx',[
- [/^/,'import { MobileHome, useDetails, removed } from "@/mobile"\n'],
+ [/^/,'import { MobileHome, useDetails, removed } from "@/mobile"\nimport { PayDialog } from "@/components/PayDialog"\nimport { useBackButton } from "@/components/BackButtonContext"\n'],
  ['const shownId = subId !== undefined ? subId : localId','const shownId = subId ?? localId ?? Number(localStorage.getItem("vpn.last."+data?.id))'],
- ['const { t, lang } = useI18n()','const details=useDetails()\n  $&'],
+ ['const { t, lang } = useI18n()','const details=useDetails()\n  const [peek,setPeek]=useState<number|null>(null)\n  $&'],
  ['await deleteSubscription(target.id)','await deleteSubscription(target.id)\n      removed(data.id,target.id)'],
  ['    prefetchPage("connect")\n    void qc.prefetchQuery({ queryKey: ["connect-info", sub.id], queryFn: () => getConnectInfo(sub.id), staleTime: 120_000 })',''],
- ['  const tone = adding','  if(!details)return <MobileHome {...{data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}}/>\n  const tone = adding'],
- ['enabled: !!sub,','enabled: details && !!sub,']
+ ['enabled: !!sub,','enabled: !!sub && (details || peek===sub.id),'],
+ ['const sub = subs[at] ?? null',`$&
+  const preview=!!sub && peek===sub.id && !details
+  const closePreview=()=>setPeek(null)
+  useBackButton(preview,3,closePreview)`],
+ ['const open = (page: "connect" | "devices") =>','const open = (page: "connect" | "devices") => { closePreview();'],
+ ['onOpenSub(sub.id, page) : onNavigate(page)','onOpenSub(sub.id, page) : onNavigate(page) }'],
+ [usage,'{usage}'],
+ ['  const tone = adding',`  const usage=<>\n${usage}\n  </>
+  if(!details)return <>
+    <MobileHome {...{data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}} onSummary={()=>setPeek(sub.id)}/>
+    {preview&&<PayDialog label={sub.plan} onClose={closePreview}>
+      <section className="v-details vpn-usage">
+        <h2>{isTrial?t("trial_title"):sub.plan}</h2>
+        {usage}
+        <div className="ui-list vpn-status"><StatusRow /></div>
+      </section>
+    </PayDialog>}
+    {limitSheet}
+  </>
+  const tone = adding`]
+])
+// Only purchase requires an explicit pick. Keep the gift wizard's own default.
+patch('components/sheets/BuySheet.tsx',[
+ ['openId={tariff?.id ?? tariffs[0]?.id ?? null}', 'autoPick={false} openId={tariff?.id ?? null}']
+])
+patch('components/WizardSteps.tsx',[
+ ['PlanList({ tariffs, openId,', 'PlanList({ tariffs, autoPick = true, openId,'],
+ ['openId: number | null','autoPick?: boolean\n  openId: number | null'],
+ ['if (openId == null && first) onPick(first) }, [openId, first, onPick]', 'if (autoPick && openId == null && first) onPick(first) }, [autoPick, openId, first, onPick]'],
+ ['tf.id === (openId ?? first.id)', 'tf.id === (openId ?? (autoPick ? first.id : null))']
 ])
 // Let the native snap finish before requesting a subscription or asking to disconnect.
 patch('components/ui/Swiper.tsx',[
@@ -61,6 +93,24 @@ patch('components/ui/Swiper.tsx',[
  ['const frame =','const previousReset = useRef(reset)\n  const frame ='],
  ['if (index === shown.current) return','if (index === shown.current && reset === previousReset.current) return\n    previousReset.current = reset'],
  ['[index, goTo]', '[index, goTo, reset]'],
+ ['  const onScroll = () => {',`  const settle = () => {
+    window.clearTimeout(rest.current)
+    const el = track.current
+    if (!el?.hasAttribute("data-moving")) return
+    delete el.dataset.moving
+    navigating.current = false
+    stride.current = 0
+    report()
+  }
+  useLayoutEffect(() => {
+    const el = track.current
+    if (!el || !settleOnly) return
+    el.addEventListener("scrollend", settle)
+    return () => el.removeEventListener("scrollend", settle)
+  })
+  const onScroll = () => {`],
+ ['rest.current = window.setTimeout(() => { delete moving.dataset.moving; navigating.current = false; stride.current = 0; report() }, 140)',
+  'rest.current = window.setTimeout(settle, settleOnly && "onscrollend" in moving ? 700 : 140)'],
  ['if (!navigating.current) frame.current', 'if (!settleOnly && !navigating.current) frame.current']
 ])
 patch('pages/Devices.tsx',[

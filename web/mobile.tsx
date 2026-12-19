@@ -145,7 +145,7 @@ function Location({node}){
   <span className="ui-item-body"><b>{name||'VPN'}</b>{rest.length>0&&<small>{rest.join(' · ')}</small>}</span></>
 }
 const wave=Array.from({length:96},(_,i)=><i key={i} style={{height:6+Math.sin(i*.15)**2*6+18*Math.exp(-((i-46)**2)/5)+7*Math.exp(-((i-80)**2)/10)}}/>)
-export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}){
+export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting,onSummary}){
  const {t,lang}=useI18n(),tr=(ru,en)=>lang==='ru'?ru:en
  const confirm=useConfirm(),v=useVpn(),id=data.id+':'+sub.id
  const [drawer,show]=useState(false),[group,filter]=useState('all'),[plus,buy]=useState(false)
@@ -164,6 +164,31 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    fit()
    return ()=>observer.disconnect()
  },[])
+ // Drive the cover and controls from the same native scroll position as the cards.
+ // Swiper still commits only the chosen subscription when the scroll has settled.
+ useLayoutEffect(()=>{
+   const root=homeRef.current,track=root.querySelector('.vpn-top .ui-swiper-track')
+   if(!track)return
+   const fill=root.querySelector('.vpn-fill'),bottom=root.querySelector('.vpn-bottom')
+   let width=track.getBoundingClientRect().width,last=-1
+   const sync=()=>{
+     if(!width)return
+     // Snap subpixel rounding at both ends on fractional Android display scales.
+     const offset=Math.abs(track.scrollLeft)-width*(subs.length-1)
+     const fraction=offset<1?0:offset>width-1?1:offset/width
+     if(fraction===last)return
+     last=fraction
+     fill.classList.toggle('buying',fraction>0)
+     fill.style.setProperty('--buy',String(fraction))
+     bottom.style.setProperty('--buy',String(fraction))
+     bottom.inert=fraction>0.01
+   }
+   const resize=new ResizeObserver(([entry])=>{width=entry.contentRect.width;sync()})
+   resize.observe(track)
+   track.addEventListener('scroll',sync,{passive:true})
+   sync()
+   return ()=>{track.removeEventListener('scroll',sync);resize.disconnect()}
+ },[subs.length])
  const [reset,realign]=useState(0)
  const bars=pingMode()==='bars'
  const announcement=v.owner===id?v.announcement:''
@@ -269,7 +294,9 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const expanded=connected||v.state==='starting'
  const hint=busy?(expanded?tr('Подключение…','Connecting…'):tr('Отключение…','Disconnecting…')):
    connected?tr('Смахните вверх, чтобы отключиться','Swipe up to disconnect'):tr('Смахните вниз, чтобы подключиться','Swipe down to connect')
- const open=e=>{if(!e.target.closest('button'))openDetails()}
+ const open=e=>{
+   if(e.currentTarget.contains(e.target)&&!e.target.closest('button,a,input,[role=button]'))onSummary()
+ }
  const query=search.trim().toLowerCase()
  const visible=drawer?nodes.filter(n=>{
    if(!n.name.toLowerCase().includes(query)&&!displayName(n).toLowerCase().includes(query))return false
@@ -290,21 +317,22 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      label={t('nav_subscription')} prevLabel={t('home_prev_sub')} nextLabel={t('home_next_sub')}
      dotLabel={(i,total)=>t('home_plan_n').replace('{n}',String(i+1)).replace('{m}',String(total))}>
      {subs.map(item=><div key={item.id} className="vpn-summary" onClick={open}>
+       <button className="vpn-usage-action" aria-label={item.plan+' · '+t('traffic')+', '+t('nav_devices')} aria-haspopup="dialog" onClick={onSummary}/>
        <SubCard sub={item} deleting={deleting===item.id} onDelete={()=>removeSub(item)}/>
      </div>)}
      <button className="vpn-purchase" onClick={()=>onNavigate('buy')}><Artwork name="pass" size={98}/>{t('buy_sub')}</button>
     </Swiper>
    </div>
    <div className="vpn-bottom"><div className="vpn-stack">
-   <button className="vpn-hint" aria-label={hint} disabled={busy||plus&&!connected||!connected&&loading} onClick={power}>{plus&&!connected?'':hint}</button>
-   {!plus&&announcement&&<aside className="vpn-announcement">
+   <button className="vpn-hint" aria-label={hint} disabled={busy||plus&&!connected||!connected&&loading} onClick={power}>{hint}</button>
+   {announcement&&<aside className="vpn-announcement">
     <b><Artwork name="broadcast" size={24}/>{tr('Объявление','Announcement')}</b>
     <p>{announcement}</p>
    </aside>}
    {issue||failed?<button className="vpn-warning" onClick={()=>{native.clearError();if(failed)load()}}>{issue||failed}</button>:null}
    {v.update==='available'&&!dismissed&&<div className="vpn-update"><button onClick={()=>native.download()}>{tr('Доступно обновление','Update available')}</button><button onClick={()=>dismiss(true)}>{tr('Позже','Later')}</button></div>}
    <div className="vpn-controls">
-   {(!plus||connected)&&active&&<div className="vpn-tools">
+   {active&&<div className="vpn-tools">
     <button className="vpn-refresh" disabled={loading||v.pinging} onClick={load} aria-label={tr('Обновить подписку','Refresh subscription')}>
      <RefreshCw size={17} className={loading?'vpn-spin':''}/>{tr('Обновить','Refresh')}
     </button>
@@ -313,10 +341,10 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      {v.pinging?<span className="ui-spin"/>:<Gauge size={19}/>}{tr('Пинг','Ping')}
     </button>
    </div>}
-   {(!plus||connected)&&<button className="vpn-server" disabled={busy||!chosen&&loading} onClick={()=>!active?openDetails():!chosen?load():show(true)}>
+   <button className="vpn-server" disabled={busy||!chosen&&loading} onClick={()=>!active?openDetails():!chosen?load():show(true)}>
      {chosen?<><Location node={chosen}/><Ping ms={chosen.ms} bars={bars}/></>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
      <ChevronRight size={19}/>
-   </button>}
+   </button>
    </div>
    </div></div>
    {drawer&&<PayDialog label={tr('Серверы','Servers')} onClose={closePicker}>

@@ -34,7 +34,7 @@ else{
 }
 Copy-Item .tools/geoip.dat,.tools/geosite.dat "$dir/assets/"
 Copy-Item notices -Destination "$dir/assets/" -Recurse -Force
-aapt2.exe compile --dir res -o "$dir/r.zip";Assert-Built
+aapt2.exe compile --no-crunch --dir res -o "$dir/r.zip";Assert-Built
 aapt2.exe link -o "$dir/base.apk" --manifest AndroidManifest.xml --replace-version --version-name $Version --version-code $code --rename-manifest-package $pkg -I $android --java "$dir/gen" "$dir/r.zip";Assert-Built
 $files=@(Get-ChildItem src,"$dir/gen" -Filter *.java -Recurse -File | ForEach-Object FullName)
 if($Smoke){$files+=(Resolve-Path tests/Fixture.java).Path}else{$files+=(Resolve-Path prod/Fixture.java).Path}
