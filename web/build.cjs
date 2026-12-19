@@ -32,6 +32,11 @@ patch('app/AppInner.tsx',[
  ['clearTokens(); qc.clear();','window.Akimov.logout(); clearTokens(); qc.clear();']
 ])
 patch('lib/api/client.ts',[['export function clearTokens(clearShared = true) {','$&\n  if(clearShared)window.Akimov.logout()']])
+patch('app/headers.tsx',[
+ ['import { Bell, User }','import { ArrowLeft, Bell, User }'],
+ ['aria-label={t("profile_title")}','aria-label={t(page === "profile" ? "nav_back" : "profile_title")}'],
+ ['<User />','{page === "profile" ? <ArrowLeft /> : <User />}']
+])
 patch('app/ReadyShell.tsx',[[/\{\["home","profile"[\s\S]*?<CabinetNav[^}]+\}[^}]+\} \/>\}/,'']])
 patch('components/BackButtonContext.tsx',[
  ['// Wire the Telegram', 'useEffect(()=>{window.androidBack=()=>{if(document.querySelector("#ui-confirm-title")){window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));return true}const t=topHandler();if(!t)return false;t.onBack();return true};return ()=>{delete window.androidBack}},[])\n  // Wire the Telegram']

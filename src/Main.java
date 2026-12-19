@@ -3,7 +3,10 @@ package bid.akimov.vpn;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.net.*;
 import android.os.*;
 import android.provider.Settings;
@@ -29,7 +32,9 @@ public final class Main extends Activity {
     private volatile int[] latency=new int[0];
     private volatile boolean probing;
     private final AtomicInteger generation=new AtomicInteger();
-    private Tunnel.Request asking;
+    private volatile Tunnel.Request asking;
+    private int safeTop,safeBottom;
+    private boolean typing;
     private byte[] export;
     private ValueCallback<Uri[]> chooser;
 
@@ -39,11 +44,29 @@ public final class Main extends Activity {
         link(getIntent());
         web=new WebView(this);
         web.setBackgroundColor(Color.rgb(9,10,9));
-        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        Window window=getWindow();
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        if(Build.VERSION.SDK_INT>=29){
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false);
+        else window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
         frame.addView(web);
         frame.setOnApplyWindowInsetsListener((v,in)->{
-            v.setPadding(in.getSystemWindowInsetLeft(),in.getSystemWindowInsetTop(),in.getSystemWindowInsetRight(),in.getSystemWindowInsetBottom());
+            // Let the cabinet paint under both bars. Only the keyboard should resize the viewport.
+            int bottom=in.getSystemWindowInsetBottom();
+            int keyboard=Build.VERSION.SDK_INT>=30?in.getInsets(WindowInsets.Type.ime()).bottom:
+                (bottom>in.getStableInsetBottom()?bottom:0);
+            v.setPadding(in.getSystemWindowInsetLeft(),0,in.getSystemWindowInsetRight(),keyboard);
+            safeTop=in.getSystemWindowInsetTop();
+            typing=keyboard>0;
+            safeBottom=typing?0:bottom;
+            applyInsets();
             return in.consumeSystemWindowInsets();
         });
         setContentView(frame);
@@ -65,6 +88,7 @@ public final class Main extends Activity {
             }
         });
         web.setWebViewClient(new WebViewClient(){
+            public void onPageFinished(WebView w,String url){applyInsets();}
             public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
                 if(req.isForMainFrame())external(req.getUrl());
                 return true;
@@ -74,6 +98,7 @@ public final class Main extends Activity {
                 String path=uri.getPath();
                 if(!"https".equals(uri.getScheme())||!"akimov.bid".equals(uri.getAuthority())||path==null||path.contains(".."))return denied();
                 if(!req.isForMainFrame()&&path.startsWith("/api/v1/"))return Fixture.enabled?denied():null;
+                if(!req.isForMainFrame()&&path.matches("/app-icon/[a-zA-Z0-9_.]+"))return appIcon(path.substring(10));
                 if(req.isForMainFrame())path="/index.html";
                 if(!path.matches("/[\\w/.-]+"))return denied();
                 String mime=path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":
@@ -89,6 +114,23 @@ public final class Main extends Activity {
         });
         web.loadUrl(ORIGIN+"/");
         if(prefs.getBoolean("auto",false))checkUpdate();
+    }
+    // Resolve only the icons requested by visible rows, off the UI thread.
+    private WebResourceResponse appIcon(String pkg){
+        try{
+            Drawable icon=getPackageManager().getApplicationIcon(pkg);
+            Bitmap image=Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888);
+            icon.setBounds(0,0,96,96);
+            icon.draw(new Canvas(image));
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            image.compress(Bitmap.CompressFormat.PNG,100,bytes);
+            return new WebResourceResponse("image/png",null,new ByteArrayInputStream(bytes.toByteArray()));
+        }catch(Exception e){return denied();}
+    }
+    private void applyInsets(){
+        web.evaluateJavascript("document.documentElement?.toggleAttribute('data-ime',"+typing+");"+
+            "document.documentElement?.style.setProperty('--safe-top',"+safeTop+"/devicePixelRatio+'px');"+
+            "document.documentElement?.style.setProperty('--safe-bottom',"+safeBottom+"/devicePixelRatio+'px')",null);
     }
     private WebResourceResponse denied(){
         return new WebResourceResponse("text/plain","UTF-8",403,"Unavailable",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
@@ -127,7 +169,7 @@ public final class Main extends Activity {
                 prefs.edit().putBoolean("asked",true).apply();
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},7);
             }
-        }catch(Exception e){Tunnel.state="idle";Tunnel.error="permission";}
+        }catch(Exception e){asking=null;Tunnel.state="idle";Tunnel.error="permission";}
     }
     @Override public void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -176,7 +218,7 @@ public final class Main extends Activity {
                 }
                 downloadUrl=url;
                 update=url.isEmpty()?"current":"available";
-            }catch(Exception e){update="unavailable";}
+            }catch(Exception e){Fixture.failure(e.toString());update="unavailable";}
         });
     }
     private synchronized void reset(){
@@ -219,12 +261,27 @@ public final class Main extends Activity {
     private synchronized String snapshot()throws Exception{
         JSONArray list=new JSONArray();
         for(int i=0;i<nodes.size();i++)list.put(nodes.get(i).info().put("ms",latency[i]));
-        return new JSONObject().put("state",Tunnel.state).put("active",Tunnel.active).put("selected",Tunnel.selected)
+        return new JSONObject().put("state",asking!=null?"starting":Tunnel.state).put("active",Tunnel.active).put("selected",Tunnel.selected)
             .put("error",Tunnel.error).put("nodes",list).put("owner",owner).put("loading",loading)
             .put("version",getPackageManager().getPackageInfo(getPackageName(),0).versionName)
             .put("failed",loadError).put("pinging",probing).put("update",update).put("auto",prefs.getBoolean("auto",false)).toString();
     }
     public final class Bridge {
+        @JavascriptInterface public void barIcons(boolean darkTop,boolean darkBottom){
+            ui.post(()->{
+                if(isDestroyed())return;
+                Window window=getWindow();
+                if(Build.VERSION.SDK_INT>=30){
+                    int top=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+                    int bottom=WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    window.getInsetsController().setSystemBarsAppearance((darkTop?top:0)|(darkBottom?bottom:0),top|bottom);
+                }else{
+                    View decor=window.getDecorView();
+                    int top=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR,bottom=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~(top|bottom))|(darkTop?top:0)|(darkBottom?bottom:0));
+                }
+            });
+        }
         @JavascriptInterface public String snapshot(){try{return Main.this.snapshot();}catch(Exception e){return "{}";}}
         @JavascriptInterface public String takeLink(){String d=deep;deep="";return d;}
         @JavascriptInterface public void open(String url){ui.post(()->external(Uri.parse(url)));}

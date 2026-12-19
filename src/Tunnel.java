@@ -21,7 +21,7 @@ public final class Tunnel extends VpnService {
     private ParcelFileDescriptor tun;
     private static volatile Map<String,String> routes=Collections.emptyMap();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private static final Pattern ACCESS=Pattern.compile("accepted (?:tcp:|udp:)?(\\S+) \\[([^\\]]+)\\]");
+    private static final Pattern ACCESS=Pattern.compile("accepted (?:(tcp|udp):)?(\\S+) \\[([^\\]]+)\\]");
 
     static final class Request {
         final String id;
@@ -47,9 +47,9 @@ public final class Tunnel extends VpnService {
             String line;ArrayDeque<JSONObject> tail=new ArrayDeque<>();
             while((line=r.readLine())!=null){
                 Matcher m=ACCESS.matcher(line);if(!m.find())continue;
-                String[] parts=m.group(2).split("\\s+");
+                String[] parts=m.group(3).split("\\s+");
                 String tag=parts[parts.length-1];
-                tail.addFirst(new JSONObject().put("to",m.group(1)).put("route",routes.containsKey(tag)?routes.get(tag):tag));
+                tail.addFirst(new JSONObject().put("to",m.group(2)).put("network",m.group(1)).put("route",routes.containsKey(tag)?routes.get(tag):tag));
                 if(tail.size()>150)tail.removeLast();
             }
             for(JSONObject item:tail)result.put(item);
