@@ -19,13 +19,13 @@ let snap=native.snapshot(),current=JSON.parse(snap),listeners=new Set<()=>void>(
 const subscribe=(fn:()=>void)=>{listeners.add(fn);return ()=>listeners.delete(fn)}
 const emit=()=>listeners.forEach(f=>f())
 export const useVpn=()=>useSyncExternalStore(subscribe,()=>current)
-let details=false,returnProfile=false,oauthCallback=null,waiting='',requested=0
+let details=false,oauthCallback=null,waiting='',requested=0
 export const useDetails=()=>useSyncExternalStore(subscribe,()=>details)
-export function openDetails(profile=false){details=true;returnProfile=profile;emit()}
+function openDetails(){details=true;emit()}
 export function applyPlan(id){
  if(current.active&&id&&current.active.split(':')[1]!==String(id))native.stop()
  if(id&&current.owner)localStorage.setItem('vpn.last.'+current.owner.split(':')[0],String(id))
- details=false;returnProfile=false;emit()
+ details=false;emit()
 }
 export function removed(uid,id){
  if(current.active===uid+':'+id)native.stop()
@@ -36,7 +36,7 @@ export function AppHeader({page,onNavigate,back}){
  const bell=useRef(null)
  const [notifications,toggle]=useState(false)
  const {unread,isLoading}=useServerNotifications()
- const closeDetails=()=>{details=false;if(returnProfile)onNavigate('profile');returnProfile=false;emit()}
+ const closeDetails=()=>{details=false;emit()}
  const goBack=page==='home'?(detailsOpen?closeDetails:null):back
  useBackButton(page==='home'&&detailsOpen,1,closeDetails)
  useBackButton(notifications,6,()=>toggle(false))
@@ -71,7 +71,7 @@ export function useMobile(status,page,setPage,setSub){
   return ()=>observer.disconnect()
  },[])
  useEffect(()=>{
-  if(status==='auth'){details=false;returnProfile=false}
+  if(status==='auth'){details=false}
   if(status==='ready'&&page==='home'&&!details&&current.active)setSub(Number(current.active.split(':')[1]))
   function tick(){
    if(document.hidden)return

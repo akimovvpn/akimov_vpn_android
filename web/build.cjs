@@ -46,11 +46,25 @@ patch('components/ui/Shell.tsx',[
 patch('components/BackButtonContext.tsx',[
  ['// Wire the Telegram', 'useEffect(()=>{window.androidBack=()=>{if(document.querySelector("#ui-confirm-title")){window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));return true}const t=topHandler();if(!t)return false;t.onBack();return true};return ()=>{delete window.androidBack}},[])\n  // Wire the Telegram']
 ])
-// Reuse the cabinet's quota controls, full-slot alert and device preview in both views.
+// A confirmation opened from a device row must sit above the active sheet.
+// Register it on the same focus stack so Back closes just the confirmation.
+patch('components/ui/confirm.tsx',[
+ [/^/,'import { createPortal } from "react-dom"\nimport { useLayoutEffect } from "react"\nimport { containSheetFocus } from "./sheetFocus"\n'],
+ ['const confirmRef =',`const dialogRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (pending && dialogRef.current) return containSheetFocus(dialogRef.current)
+  }, [pending])
+  const confirmRef =`],
+ ['{pending && (','{pending && createPortal('],
+ ['className="ui-scrim"', 'ref={dialogRef} tabIndex={-1} className="ui-scrim vpn-confirm"'],
+ ['</div>\n      )}', '</div>, document.body\n      )}']
+])
+// Reuse the cabinet's quota controls, full-slot alert and device controls in both views.
 const usage=read(root+'/src/pages/Home.tsx').match(/<div className="v-metrics">[\s\S]*?<SmoothHeight>\{deviceList\}<\/SmoothHeight>/)?.[0]
 if(!usage)throw Error('Cabinet subscription details changed')
 patch('pages/Home.tsx',[
- [/^/,'import { MobileHome, useDetails, removed } from "@/mobile"\nimport { PayDialog } from "@/components/PayDialog"\nimport { useBackButton } from "@/components/BackButtonContext"\n'],
+ [/^/,'import { lazy, Suspense } from "react"\nimport { MobileHome, useDetails, removed } from "@/mobile"\nimport { PayDialog } from "@/components/PayDialog"\nimport { useBackButton } from "@/components/BackButtonContext"\n'],
+ ['export default function Home(', 'const DeviceList = lazy(() => import("./Devices").then(m=>({default:m.DeviceList})))\nexport default function Home('],
  ['const shownId = subId !== undefined ? subId : localId','const shownId = subId ?? localId ?? Number(localStorage.getItem("vpn.last."+data?.id))'],
  ['const { t, lang } = useI18n()','const details=useDetails()\n  const [peek,setPeek]=useState<number|null>(null)\n  $&'],
  ['await deleteSubscription(target.id)','await deleteSubscription(target.id)\n      removed(data.id,target.id)'],
@@ -62,13 +76,21 @@ patch('pages/Home.tsx',[
   useBackButton(preview,3,closePreview)`],
  ['const open = (page: "connect" | "devices") =>','const open = (page: "connect" | "devices") => { closePreview();'],
  ['onOpenSub(sub.id, page) : onNavigate(page)','onOpenSub(sub.id, page) : onNavigate(page) }'],
+ ['<button className="ui-btn xs ghost" onClick={() => open("devices")}>{t("see_all")}</button>', '{!preview && $&}'],
+ ['<div className="ui-list flat">\n          {devices.slice(0, DEVICES_SHOWN)', `preview ? <Suspense fallback={<div className="ui-skel" style={{height:136}}/>}><DeviceList key={sub.id} embedded activeSub={sub} onNavigate={onNavigate}/></Suspense> : $&`],
  [usage,'{usage}'],
  ['  const tone = adding',`  const usage=<>\n${usage}\n  </>
   if(!details)return <>
     <MobileHome {...{data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}} onSummary={()=>setPeek(sub.id)}/>
     {preview&&<PayDialog label={sub.plan} onClose={closePreview}>
       <section className="v-details vpn-usage">
-        <h2>{isTrial?t("trial_title"):sub.plan}</h2>
+        <div className="vpn-usage-heading">
+          <h2>{isTrial?t("trial_title"):sub.plan}</h2>
+          <button type="button" className="ui-btn primary vpn-renew" onClick={()=>{closePreview();extend()}}>
+            {isTrial?<Plus size={17}/>:<RefreshCw size={17}/>}
+            {isTrial?t("buy_sub"):t("renew_plan")}
+          </button>
+        </div>
         {usage}
         <div className="ui-list vpn-status"><StatusRow /></div>
       </section>
@@ -76,6 +98,14 @@ patch('pages/Home.tsx',[
     {limitSheet}
   </>
   const tone = adding`]
+])
+// The APK ships the cabinet's status view locally. Only the explicit browser
+// action hands the public, language-specific URL to Android.
+patch('components/StatusLink.tsx',[
+ ['import { telegramLaunch } from "@/app/startup"', ''],
+ ['if (!telegramLaunch().miniApp) return <a className={className} {...link}>{children}</a>', ''],
+ [/const tg = window\.Telegram\?\.WebApp[\s\S]*?event\.preventDefault\(\)/,
+  'event.preventDefault()\n          window.Akimov.open(link.href)']
 ])
 // Only purchase requires an explicit pick. Keep the gift wizard's own default.
 patch('components/sheets/BuySheet.tsx',[
@@ -114,11 +144,21 @@ patch('components/ui/Swiper.tsx',[
  ['if (!navigating.current) frame.current', 'if (!settleOnly && !navigating.current) frame.current']
 ])
 patch('pages/Devices.tsx',[
+ // Home owns the devices query while the sheet is open. Share that cache and
+ // the cabinet's rename/delete actions without a second fetch or extra footer.
+ ['function DeviceList({ activeSub, onNavigate }: DeviceActions & { activeSub?: SubscriptionData })',
+  'export function DeviceList({ activeSub, onNavigate, embedded=false }: DeviceActions & { activeSub?: SubscriptionData; embedded?: boolean })'],
+ ['queryFn: () => getDevices(subId ?? undefined),', '$& enabled: !embedded,'],
+ ['<div className="ui-list">\n          {devices.map', '<div className={embedded ? "ui-list flat vpn-devices" : "ui-list"}>\n          {devices.map'],
+ ['{full && <p', '{!embedded && full && <p'],
+ ['{buy && devices.length', '{!embedded && buy && devices.length'],
  ['onSuccess: () => { qc.invalidateQueries({ queryKey: ["devices"] }); toast(t("device_deleted"))', 'onSuccess: (_,hwid) => { window.Akimov.removedDevice(String(subId),hwid); qc.invalidateQueries({ queryKey: ["devices"] }); toast(t("device_deleted"))']
 ])
 patch('pages/Profile.tsx',[
- [/^/,'import { openDetails } from "@/mobile"\nimport Options from "@/options"\n'],
- ['const activate = () => {','const activate = () => { if(page==="home")openDetails(true);'],
+ [/^/,'import Options from "@/options"\n'],
+ [/<div className="ui-list ak-account-plan">[\s\S]*?<\/div>/,''],
+ ['{link("devices",t("nav_devices"),"")}',''],
+ ['{sub && link("buy",t("buy_sub"),"")}','{link("buy",t("buy_sub"),"")}'],
  ['{sub?.status === "active" && link("connect",t("connect_device"),"")}',''],
  ['onConnect: telegram.start,','onConnect: ()=>window.Akimov.open("https://akimov.bid/profile/logins"),'],
  ['onConnect: () => social.start(p),','onConnect: ()=>window.Akimov.open("https://akimov.bid/profile/logins"),'],
@@ -138,6 +178,7 @@ patch('components/sheets/kit.tsx',[
  const vite=await load('vite')
  const react=(await load('@vitejs/plugin-react')).default
  await vite.build({root,configFile:false,envFile:false,mode:'production',envDir:false,
+  define:{'import.meta.env.VITE_STATUS_HOST':JSON.stringify('status.akimov.bid')},
   plugins:[react()],logLevel:'warn',publicDir:path.resolve(cab,'../assets/web/public'),
   resolve:{alias:{'@':root+'/src','@assets':path.resolve(cab,'../assets/web/src')}},
   build:{target:'chrome110',outDir:out,emptyOutDir:true,chunkSizeWarningLimit:2500}})

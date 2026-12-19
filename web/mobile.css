@@ -42,12 +42,17 @@ html:root :is(input,textarea,button,select){font-family:AppOnest,sans-serif}
 .vpn-home .vpn-fill.buying,.vpn-fill.buying .vpn-wave{transition:none}
 .vpn-bottom{opacity:calc(1 - var(--buy,0));translate:calc(-100% * var(--buy,0)) 0}
 [dir=rtl] .vpn-bottom{translate:calc(100% * var(--buy,0)) 0}
+body>.ui-scrim.vpn-confirm{z-index:61}
 .vpn-usage-action{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 .vpn-summary:has(.vpn-usage-action:focus-visible){outline:2px solid currentColor;outline-offset:-3px}
 .ui-dialog:has(.vpn-usage){background:var(--ml-sunken);padding-inline:16px}
 .ui-dialog:has(.vpn-usage)>.v-handle{background:inherit}
 .vpn-usage{text-align:start;min-width:0}
-.vpn-usage h2{margin:0 0 6px;font-size:22px;letter-spacing:-.03em}
+.vpn-usage-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.vpn-usage-heading h2{margin:0;font-size:22px;letter-spacing:-.03em;overflow-wrap:anywhere}
+.vpn-usage-heading .vpn-renew{width:auto;min-height:44px;padding-inline:16px;gap:7px}
+.vpn-devices .ui-item{gap:8px}
+.vpn-devices .ui-input{min-width:0}
 .vpn-usage .vpn-status:empty{display:none}
 .vpn-usage .ui-card-head h3 small{margin-inline-start:6px;color:var(--ml-text-3);font-size:14px;font-weight:450}
 .vpn-usage .ui-item-sub{margin-top:3px}
