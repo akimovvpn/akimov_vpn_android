@@ -54,6 +54,15 @@ async function run(){
   const innerBar='!!document.querySelector(".ak-bar > [data-back] + .ak-brand + [aria-expanded]")'
   await until(()=>ev(homeBar),'Incorrect home bar')
   assert.ok(await ev('document.querySelector(".vpn-announcement")?.textContent.includes("Новые серверы")&&!document.querySelector(".vpn-home .v-metric")'))
+  const layout=()=>ev(`(()=>{
+    const box=s=>document.querySelector(s).getBoundingClientRect()
+    const text=document.querySelector('.vpn-announcement p'),bottom=document.querySelector('.vpn-bottom')
+    return text.scrollHeight<=text.clientHeight+1&&bottom.scrollHeight<=bottom.clientHeight+1&&
+      text.clientWidth>=box('.vpn-announcement').width-34&&
+      box('.vpn-announcement').bottom<=box('.vpn-tools').top&&box('.vpn-tools').bottom<=box('.vpn-server').top&&
+      box('.vpn-server').bottom<=innerHeight
+  })()`)
+  await until(layout,'Message clipped or controls overlap')
   await click('.ak-bar [aria-expanded]')
   await until(()=>ev('parseFloat(getComputedStyle(document.querySelector(".ui-notif")).transformOrigin)<50'),'Home inbox must expand from left')
   await until(()=>ev('document.querySelector(".ui-notif-item img")?.naturalWidth>0'),'Missing notification artwork')
@@ -101,18 +110,57 @@ async function run(){
   assert.ok(await ev('document.querySelector(".vpn-home.online .vpn-announcement")?.offsetHeight>0'))
   assert.match(get(1),/xray-pass/)
   assert.doesNotMatch(get(2),/xray-pass/)
-  // This leg uses a public HTTPS endpoint. Retry transient timeouts once.
+  assert.ok(await layout())
+  assert.ok(await ev('getComputedStyle(document.querySelector(".vpn-server")).backdropFilter.includes("blur")'))
+  const checkOne=async(selector,index)=>{
+    const before=await status()
+    for(let trial=0;trial<3;trial++){
+      await until(()=>ev('!!document.querySelector('+JSON.stringify(selector+':enabled')+')'),'Single ping unavailable')
+      await click(selector)
+      await until(async()=>{const v=await status();return !v.pinging&&v.nodes[index].ms!==0},'Single probe did not finish',22000)
+      if((await status()).nodes[index].ms>0)break
+      await delay(800)
+    }
+    const after=await status()
+    assert.equal(after.selected,before.selected)
+    assert.equal(after.active,before.active)
+    after.nodes.forEach((node,i)=>{if(i!==index)assert.equal(node.ms,before.nodes[i].ms)})
+    console.log('Single probe',index,after.nodes.map(n=>n.ms))
+    assert.ok(after.nodes[index].ms>0,'Selected probe timed out')
+    await until(()=>ev('!!document.querySelector(".vpn-current:enabled")'),'Probe button still busy')
+  }
+  await checkOne('.vpn-current',0)
+  await click('.vpn-scope')
+  await until(()=>ev('!!document.querySelector(".vpn-ping-menu .vpn-location")'),'No ping target menu')
+  await checkOne('.vpn-ping-menu .vpn-location:nth-child(2) button',1)
+  await click('.vpn-ping-menu .vpn-caption button')
+  await click('.vpn-refresh')
+  await until(async()=>(await status()).nodes.every(n=>n.ms===0),'Refresh did not clear measurements')
+  await until(()=>ev('!!document.querySelector(".vpn-scope:enabled")'),'Refresh not complete')
+  await click('.vpn-scope')
+  await until(()=>ev('!!document.querySelector(".vpn-all:enabled")'),'Missing all servers action')
+  // This leg uses a public HTTPS endpoint. Retry transient timeouts.
   let samples
-  for(let trial=0;trial<2;trial++){
-   await ev('Akimov.ping()')
+  const responded=new Set()
+  for(let trial=0;trial<3;trial++){
+   await until(()=>ev('!!document.querySelector(".vpn-all:enabled")'),'Ping all still busy')
+   await click('.vpn-all')
    await until(async()=>!(await status()).pinging,'Ping did not complete',22000)
    samples=(await status()).nodes.map(n=>n.ms)
    console.log('Warm HTTPS measurements (ms)',samples)
-   if(samples.every(ms=>ms>0))break
+   assert.equal(samples.length,7)
+   assert.ok(samples.every(ms=>ms>0||ms===-1))
+   samples.forEach((ms,i)=>{if(ms>0)responded.add(i)})
+   await until(()=>ev('!!document.querySelector(".vpn-all:enabled")'),'Ping menu did not update')
+   const rendered=await ev('Array.from(document.querySelectorAll(".vpn-ping-menu .vpn-ms"),n=>parseInt(n.textContent)||-1)')
+   assert.deepEqual(rendered,samples,'Displayed ping must reflect the last result, including timeouts')
+   if(responded.size===samples.length&&samples[0]>0)break
   }
-  assert.ok(samples.every(ms=>ms>0))
+  assert.equal(responded.size,7,'Every fixture must return a real measurement within three rounds')
+  await click('.vpn-ping-menu .vpn-caption button')
   await until(()=>ev('!!document.querySelector(".vpn-server .vpn-ms")'),'No ping on selected server')
-  assert.ok(await ev('!document.querySelector(".vpn-ms i,.vpn-ms svg")&&/\\d/.test(document.querySelector(".vpn-ms").innerText)'))
+  assert.ok(await ev('!document.querySelector(".vpn-ms i,.vpn-ms svg")'))
+  assert.equal(await ev('parseInt(document.querySelector(".vpn-server .vpn-ms").innerText)||-1'),samples[0])
   const config={dns:'1.1.1.1',mode:'except',apps:['com.android.settings'],
     rules:[{kind:'ip',value:'192.0.2.1',target:'block'},{kind:'ip',value:'192.0.2.2',target:'vpn'},
            {kind:'geoip',value:'private',target:'direct'},{kind:'geosite',value:'google',target:'vpn'}]}
@@ -122,6 +170,7 @@ async function run(){
   await until(()=>ev('document.querySelectorAll(".vpn-location").length===7'),'No server picker')
   await until(()=>ev('document.querySelector(".ui-dialog").getBoundingClientRect().bottom<=innerHeight+1'),'Picker did not settle')
   assert.ok(await ev('document.querySelector(".ui-dialog").scrollWidth<=innerWidth'),'Server picker overflows sideways')
+  assert.ok(await ev('!document.querySelector(".vpn-picker .vpn-caption button")'))
   const group=async(index,names)=>{
     await ev('document.querySelectorAll(".vpn-picker .ui-seg button")['+index+'].click()')
     await until(()=>ev('document.querySelectorAll(".vpn-location").length==='+names.length),'Wrong count in group '+index)
@@ -216,7 +265,7 @@ async function run(){
   await delay(550)
   await click('.vpn-top .ui-swiper-foot > button:first-child')
   await until(async()=>(await status()).owner==='1:1','Arrow did not return')
-  console.log('OK: headers, announcement, carousel, cancel switch, ping display, checkout, Auto balancer, legacy fallback, five server groups, insets, swipe, app modes, rule types, subscription links, cancel, VPN consent state, real TUN traffic, provider rules, user priority, DNS and geo config, probes, switch, disconnect and logs')
+  console.log('OK: glass, single probes, refresh, ping menu, headers, full announcement, carousel, cancel switch, ping display, checkout, Auto balancer, legacy fallback, five server groups, insets, swipe, app modes, rule types, subscription links, cancel, VPN consent state, real TUN traffic, provider rules, user priority, DNS and geo config, probes, switch, disconnect and logs')
  }finally{
   w?.close()
   if(forwarded)adb('forward','--remove','tcp:'+forwarded)

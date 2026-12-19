@@ -33,7 +33,7 @@ patch('app/AppInner.tsx',[
 ])
 patch('lib/api/client.ts',[['export function clearTokens(clearShared = true) {','$&\n  if(clearShared)window.Akimov.logout()']])
 // Keep the cabinet artwork, minus the mark printed on the purchase card.
-patch('art/pass.svg',[[/      <path d="M27 57[^\n]+\n      <circle cx="37"[^\n]+\n/,'']])
+patch('art/pass.svg',[[/      <path d="M27 57[^\n]+\n      <circle cx="37"[^\n]+\n/,'      <rect x="27" y="39" width="18" height="14" rx="3" fill="url(#mint)"/>\n      <path d="M27 46h18m-9-7v14" stroke="#185445" stroke-opacity=".5" stroke-width="1.5"/>\n']])
 patch('app/ReadyShell.tsx',[
  ['from "./headers"','from "@/mobile"'],
  ['<AppHeader page=', '<AppHeader back={goBack} page='],

@@ -244,16 +244,26 @@ public final class Main extends Activity {
             }
         });
     }
-    private synchronized void ping(){
-        if(probing||nodes.isEmpty())return;
-        probing=true;int epoch=generation.get();List<Core.Node> list=nodes;
-        latency=new int[list.size()];
+    // The probe service returns indices relative to the batch we passed it.
+    private synchronized void ping(String subscription,String key){
+        if(probing||!owner.equals(subscription)||!loading.isEmpty()||nodes.isEmpty()||key==null)return;
+        int first=0;
+        if(!key.isEmpty()){
+            while(first<nodes.size()&&!nodes.get(first).key.equals(key))first++;
+            if(first==nodes.size())return;
+        }
+        final int offset=first,epoch=generation.get();
+        List<Core.Node> list=key.isEmpty()?nodes:Collections.singletonList(nodes.get(offset));
+        Arrays.fill(latency,offset,offset+list.size(),0);
+        probing=true;
         ResultReceiver cb=new ResultReceiver(ui){
             protected void onReceiveResult(int idx,Bundle data){
                 synchronized(Main.this){
-                    if(generation.get()!=epoch)return;
-                    if(idx==-1){probing=false;for(int i=0;i<latency.length;i++)if(latency[i]==0)latency[i]=-1;}
-                    else if(idx<latency.length)latency[idx]=data.getInt("ms");
+                    if(generation.get()!=epoch||!probing)return;
+                    if(idx==-1){
+                        probing=false;
+                        for(int i=offset;i<offset+list.size();i++)if(latency[i]==0)latency[i]=-1;
+                    }else if(idx>=0&&idx<list.size())latency[offset+idx]=data.getInt("ms");
                 }
             }
         };
@@ -297,7 +307,7 @@ public final class Main extends Activity {
         @JavascriptInterface public void refresh(String id,String url){
             if(id.matches("-?[0-9]+:[1-9][0-9]*")&&url.startsWith("https://"))load(id,url);
         }
-        @JavascriptInterface public void ping(){Main.this.ping();}
+        @JavascriptInterface public void ping(String subscription,String key){Main.this.ping(subscription,key);}
         @JavascriptInterface public void start(String id,String key,String config,String lang){
             try{
                 for(Core.Node n:nodes)if(id.equals(owner)&&n.key.equals(key)){

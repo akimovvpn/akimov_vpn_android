@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
-import {ChevronLeft,ChevronRight,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search,Check} from 'lucide-react'
+import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
+import {ChevronLeft,ChevronRight,ChevronDown,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search,Check} from 'lucide-react'
 import {getConnectInfo,getMe,completeOAuth} from '@/lib/api'
 import {plain} from '@/lib/api/client'
 import {oauthAuthorizationURL} from '@/lib/socialOAuth'
@@ -148,7 +148,22 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const [drawer,show]=useState(false),[group,filter]=useState('all'),[plus,buy]=useState(false)
  const [error,setError]=useState(''),[access,setAccess]=useState(false)
  const [search,searchNodes]=useState('')
- const drag=useRef(null)
+ const drag=useRef(null),homeRef=useRef(null)
+ const [pingMenu,setPingMenu]=useState(false)
+ const closePing=()=>setPingMenu(false)
+ useBackButton(pingMenu,4,closePing)
+ // Match the gradient edge to the actual cover after the message takes its space.
+ useLayoutEffect(()=>{
+   const home=homeRef.current,cover=home.querySelector('.vpn-top'),bottom=home.querySelector('.vpn-bottom')
+   const fit=()=>{
+     home.style.setProperty('--cover',cover.getBoundingClientRect().height+'px')
+     bottom.classList.toggle('scrollable',bottom.scrollHeight>bottom.clientHeight+1)
+   }
+   const observer=new ResizeObserver(fit)
+   observer.observe(cover);observer.observe(bottom);observer.observe(bottom.firstElementChild)
+   fit()
+   return ()=>observer.disconnect()
+ },[])
  const [reset,realign]=useState(0)
  const bars=pingMode()==='bars'
  const announcement=v.owner===id?v.announcement:''
@@ -173,7 +188,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    finally{if(number===requested)setAccess(false)}
  }
  useEffect(()=>{
-   setAccess(false);setError('');buy(false)
+   setAccess(false);setError('');buy(false);closePing()
    if(active&&v.owner!==id&&v.loading!==id)load()
    if(!active&&v.active===id)native.stop()
    return ()=>{requested++}
@@ -216,10 +231,8 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  }
  useEffect(()=>{if(connected)localStorage.setItem('down','1')},[connected])
  const start=e=>{
-   if(!e.isPrimary||e.button!==0||busy||drawer||!e.currentTarget.contains(e.target)||
-      e.target.closest('.vpn-server,.vpn-warning,.vpn-update'))return
-   const message=e.target.closest('.vpn-announcement p')
-   if(message&&message.scrollHeight>message.clientHeight)return
+   if(!e.isPrimary||e.button!==0||busy||drawer||pingMenu||!e.currentTarget.contains(e.target)||
+      e.target.closest('.vpn-server,.vpn-tools,.vpn-warning,.vpn-update,.vpn-bottom.scrollable'))return
    const home=e.currentTarget
    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,connected,
      travel:Math.max(1,home.clientHeight-home.querySelector('.vpn-top').offsetHeight)}
@@ -267,7 +280,8 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    const lte=label.includes('lte')
    return group==='bridges'?bridge:group==='lte'?lte:!bridge&&!lte
  }):[]
- return <div className={'vpn-home'+(expanded?' online':plus?' shopping':'')}
+ const canProbe=active&&!loading&&!v.pinging&&!!chosen
+ return <div ref={homeRef} className={'vpn-home'+(expanded?' online':plus?' shopping':'')}
    onPointerDown={start} onPointerMove={progress} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
    <div className="vpn-fill"><div className="vpn-wave">{Array.from({length:96},(_,i)=><i key={i} style={{height:6+Math.sin(i*.15)**2*6+18*Math.exp(-((i-46)**2)/5)+7*Math.exp(-((i-80)**2)/10)}}/>)}</div></div>
    <div className="vpn-top">
@@ -280,22 +294,49 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      <button className="vpn-purchase" onClick={()=>onNavigate('buy')}><Artwork name="pass" size={98}/>{t('buy_sub')}</button>
     </Swiper>
    </div>
+   <div className="vpn-bottom"><div className="vpn-stack">
    <button className="vpn-hint" aria-label={hint} disabled={busy||plus&&!connected||!connected&&loading} onClick={power}>{plus&&!connected?'':hint}</button>
    {!plus&&announcement&&<aside className="vpn-announcement">
-    <Artwork name="broadcast" size={36}/>
-    <div><b>{tr('Объявление','Announcement')}</b><p>{announcement}</p></div>
+    <b><Artwork name="broadcast" size={24}/>{tr('Объявление','Announcement')}</b>
+    <p>{announcement}</p>
    </aside>}
    {issue||failed?<button className="vpn-warning" onClick={()=>{native.clearError();if(failed)load()}}>{issue||failed}</button>:null}
    {v.update==='available'&&!dismissed&&<div className="vpn-update"><button onClick={()=>native.download()}>{tr('Доступно обновление','Update available')}</button><button onClick={()=>dismiss(true)}>{tr('Позже','Later')}</button></div>}
+   <div className="vpn-controls">
+   {(!plus||connected)&&active&&<div className="vpn-tools">
+    <button className="vpn-refresh" disabled={loading||v.pinging} onClick={load} aria-label={tr('Обновить подписку','Refresh subscription')}>
+     <RefreshCw size={17} className={loading?'vpn-spin':''}/>{tr('Обновить','Refresh')}
+    </button>
+    <div className="vpn-probe">
+     <button className="vpn-current" disabled={!canProbe} onClick={()=>native.ping(id,chosen.key)}
+      aria-label={tr('Пинг выбранного сервера','Ping selected server')} aria-busy={v.pinging}>
+      {v.pinging?<span className="ui-spin"/>:<Gauge size={19}/>}{tr('Пинг','Ping')}
+     </button>
+     <button className="vpn-scope" disabled={loading||!nodes.length} onClick={()=>setPingMenu(true)}
+      aria-label={tr('Выбрать сервер для пинга','Choose server to ping')} aria-haspopup="dialog"><ChevronDown size={18}/></button>
+    </div>
+   </div>}
    {(!plus||connected)&&<button className="vpn-server" disabled={busy||!chosen&&loading} onClick={()=>!active?openDetails():!chosen?load():show(true)}>
      {chosen?<Location node={chosen} bars={bars}/>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
      <ChevronRight size={19}/>
    </button>}
+   </div>
+   </div></div>
+   {pingMenu&&<PayDialog label={tr('Пинг серверов','Server ping')} onClose={closePing}>
+    <section className="vpn-settings vpn-ping-menu">
+     <div className="vpn-caption"><button onClick={closePing} aria-label={t('nav_back')}><ChevronLeft size={20}/></button>
+      <h2>{tr('Пинг серверов','Server ping')}</h2></div>
+     <button className="ui-btn primary vpn-all" disabled={!canProbe} onClick={()=>native.ping(id,'')}>
+      {v.pinging?<span className="ui-spin"/>:<Gauge size={18}/>}{tr('Проверить все','Ping all')}
+     </button>
+     <div className="vpn-locations">{nodes.map(n=><div key={n.key} className="vpn-location">
+      <button disabled={!canProbe} onClick={()=>native.ping(id,n.key)}><Location node={n} bars={bars} selected={n===chosen}/></button>
+     </div>)}</div>
+    </section>
+   </PayDialog>}
    {drawer&&<PayDialog label={tr('Серверы','Servers')} onClose={closePicker}>
     <div className="vpn-picker" onPointerDown={e=>e.stopPropagation()}>
-     <div className="vpn-caption"><Artwork name="server"/><h2>{tr('Серверы','Servers')}</h2>
-      <button disabled={loading||v.pinging||!nodes.length} onClick={()=>native.ping()}><Gauge size={19}/>{v.pinging?'…':tr('Пинг','Ping')}</button>
-      <button disabled={loading||v.pinging} onClick={load} aria-label={tr('Обновить подписку','Refresh subscription')}><RefreshCw size={18} className={loading?'vpn-spin':''}/></button></div>
+     <div className="vpn-caption"><Artwork name="server"/><h2>{tr('Серверы','Servers')}</h2></div>
      <SearchField value={search} onChange={searchNodes} placeholder={tr('Страна или город','Country or city')}/>
      <Segmented value={group} onChange={filter} label={tr('Группа серверов','Server group')} options={[
        {id:'all',label:tr('Все','All')},{id:'basic',label:tr('База','Basic')},

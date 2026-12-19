@@ -31,7 +31,7 @@ final class Fixture {
             outs.put(Core.outbound("blackhole","block"));
             profiles.put(profile);
         }
-        String message="Новые серверы доступны во вкладке «Мосты».";
+        String message="В случае проблем нажмите на 🔄 и заново подключитесь!\nВаша подписка активна ✅\n\nСброс трафика будет 16.01.2027 🤗\n📺 — YouTube без рекламы\n☀️ — Новые серверы";
         String header="base64:"+android.util.Base64.encodeToString(message.getBytes("UTF-8"),android.util.Base64.NO_WRAP);
         return new Core.Feed(new JSONObject().put("configs",profiles).toString(),header);
     }
