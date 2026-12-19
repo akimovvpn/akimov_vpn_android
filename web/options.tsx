@@ -7,7 +7,7 @@ import Switch from '@/components/ui/Switch'
 import Segmented from '@/components/ui/Segmented'
 import Artwork from '@/components/Artwork'
 import {useI18n} from '@/lib/i18n'
-import {native,preferences,useVpn,SearchField,pingMode} from './mobile'
+import {native,downloadUpdate,preferences,useVpn,SearchField,pingMode} from './mobile'
 
 const routes=['VPN','Direct','Block']
 function Badge({route}){
@@ -207,9 +207,9 @@ export default function Options(){
        <small className="ui-item-sub wrap">{tr('Проверять обновления при запуске','Check for updates at launch')}</small></span>
       <Switch label={tr('Проверять при запуске','Check on launch')} checked={vpn.auto} onChange={on=>native.updates(on)}/>
      </div></div>
-     {vpn.update&&<p role="status">{{available:tr('Доступна новая версия','Update available'),unavailable:tr('Не удалось проверить обновления. Попробуйте позже.','Could not check for updates. Try again later.'),checking:tr('Проверяем…','Checking…'),current:tr('У вас последняя версия','You are up to date')}[vpn.update]}</p>}
-     <button className="ui-btn primary" disabled={vpn.update==='checking'} onClick={()=>vpn.update==='available'?native.download():native.check()}>
-      {vpn.update==='available'?tr('Скачать обновление','Download update'):tr('Проверить обновления','Check for updates')}</button>
+     {vpn.update&&<p role="status">{{available:tr('Доступна версия','Available version')+' '+vpn.updateVersion,unavailable:tr('Не удалось проверить обновления. Попробуйте позже.','Could not check for updates. Try again later.'),checking:tr('Проверяем…','Checking…'),current:tr('У вас последняя версия','You are up to date')}[vpn.update]}</p>}
+     <button className="ui-btn primary" disabled={vpn.update==='checking'} onClick={()=>vpn.update==='available'?downloadUpdate(vpn.updateVersion):native.check()}>
+      {vpn.update==='available'&&<Download size={18}/>}{vpn.update==='available'?tr('Скачать обновление','Download update'):tr('Проверить обновления','Check for updates')}</button>
     </>}
     </div>
     {configured&&<>

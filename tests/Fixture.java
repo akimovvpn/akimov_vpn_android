@@ -2,6 +2,18 @@ package bid.akimov.vpn;
 import org.json.*;
 final class Fixture {
     static final boolean enabled=true;
+    static JSONArray releases(long installed)throws JSONException {
+        JSONArray releases=new JSONArray();
+        // Only the next release has a public APK. Keep this true as the app version changes.
+        for(int offset:new int[]{1,0,2,3}){
+            long code=installed+offset;
+            String tag=(code/1000000)+"."+(code/1000%1000)+"."+(code%1000);
+            String name=offset==2?"source.zip":"akimov-vpn-"+tag+".apk";
+            releases.put(new JSONObject().put("tag_name",tag).put("draft",offset==3)
+                .put("assets",new JSONArray().put(new JSONObject().put("name",name))));
+        }
+        return releases;
+    }
     static JSONObject proxy(String tag,int port) throws Exception {
         JSONObject proxy=Core.outbound("http",tag);
         proxy.getJSONObject("settings").put("servers",new JSONArray().put(new JSONObject()

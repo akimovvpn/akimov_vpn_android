@@ -23,7 +23,7 @@ public final class Main extends Activity {
     private static final String ORIGIN="https://akimov.bid";
     private static final String REPO="akimovvpn/akimov_vpn_android";
     private String announcement="";
-    private volatile String downloadUrl="";
+    private volatile String updateVersion="";
     private WebView web;
     private SharedPreferences prefs;
     private final ExecutorService io=Executors.newFixedThreadPool(3);
@@ -209,9 +209,10 @@ public final class Main extends Activity {
         io.execute(()->{
             try{
                 // The latest stable endpoint omits beta releases.
-                JSONArray releases=new JSONArray(Core.fetch(this,"https://api.github.com/repos/"+REPO+"/releases?per_page=30",false).body);
                 long best=getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();
-                String url="";
+                JSONArray releases=Fixture.enabled?Fixture.releases(best):
+                    new JSONArray(Core.fetch(this,"https://api.github.com/repos/"+REPO+"/releases?per_page=30",false).body);
+                String latest="";
                 for(int i=0;i<releases.length();i++){
                     JSONObject r=releases.getJSONObject(i);
                     String tag=r.optString("tag_name");
@@ -225,11 +226,11 @@ public final class Main extends Activity {
                     JSONArray assets=r.getJSONArray("assets");
                     for(int j=0;j<assets.length();j++)if(apk.equals(assets.getJSONObject(j).optString("name"))){
                         best=code;
-                        url="https://github.com/"+REPO+"/releases/download/"+tag+"/"+apk;
+                        latest=tag;
                     }
                 }
-                downloadUrl=url;
-                update=url.isEmpty()?"current":"available";
+                updateVersion=latest;
+                update=latest.isEmpty()?"current":"available";
             }catch(Exception e){Fixture.failure(e.toString());update="unavailable";}
         });
     }
@@ -284,9 +285,9 @@ public final class Main extends Activity {
     }
     private synchronized String snapshot()throws Exception{
         String state=asking!=null?"starting":Tunnel.state,active=Tunnel.active,selected=Tunnel.selected,error=Tunnel.error;
-        String checked=update;
+        String checked=update,latest="available".equals(checked)?updateVersion:"";
         boolean auto=prefs.getBoolean("auto",false);
-        List<Object> key=Arrays.asList(state,active,selected,error,checked,auto,generation.get(),owner,loading,loadError);
+        List<Object> key=Arrays.asList(state,active,selected,error,checked,latest,auto,generation.get(),owner,loading,loadError);
         if(!probing&&key.equals(lastState))return lastSnapshot;
         JSONArray list=new JSONArray();
         for(int i=0;i<nodes.size();i++){
@@ -296,7 +297,7 @@ public final class Main extends Activity {
         }
         String raw=new JSONObject().put("state",state).put("active",active).put("selected",selected)
             .put("error",error).put("nodes",list).put("owner",owner).put("announcement",announcement).put("loading",loading)
-            .put("version",version).put("failed",loadError).put("pinging",probing).put("update",checked).put("auto",auto).toString();
+            .put("version",version).put("failed",loadError).put("pinging",probing).put("update",checked).put("updateVersion",latest).put("auto",auto).toString();
         lastState=probing?null:key;
         return lastSnapshot=raw;
     }
@@ -367,6 +368,10 @@ public final class Main extends Activity {
         });}
         @JavascriptInterface public void updates(boolean enabled){prefs.edit().putBoolean("auto",enabled).apply();}
         @JavascriptInterface public void check(){checkUpdate();}
-        @JavascriptInterface public void download(){if(update.equals("available"))open(downloadUrl);}
+        @JavascriptInterface public void download(){
+            if(!"available".equals(update))return;
+            String tag=updateVersion;
+            if(!tag.isEmpty())open("https://github.com/"+REPO+"/releases/download/"+tag+"/akimov-vpn-"+tag+".apk");
+        }
     }
 }

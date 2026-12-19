@@ -1,11 +1,11 @@
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
-import {ChevronLeft,ChevronRight,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search} from 'lucide-react'
+import {ChevronLeft,ChevronRight,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search,Download,Clock3,ArrowRight} from 'lucide-react'
 import {getConnectInfo,getMe,completeOAuth} from '@/lib/api'
 import {plain} from '@/lib/api/client'
 import {oauthAuthorizationURL} from '@/lib/socialOAuth'
 import {useI18n} from '@/lib/i18n'
 import {useBackButton} from '@/components/BackButtonContext'
-import {PayDialog} from '@/components/PayDialog'
+import {PayDialog,dismissSheet} from '@/components/PayDialog'
 import Segmented from '@/components/ui/Segmented'
 import Artwork,{ConfirmArtwork} from '@/components/Artwork'
 import {useConfirm} from '@/components/ui/confirm'
@@ -31,6 +31,47 @@ export function removed(uid,id){
  if(current.active===uid+':'+id)native.stop()
  if(details)applyPlan(null)
 }
+// Remember Later across screen changes, but offer a different release immediately.
+let postponed=''
+export function downloadUpdate(version){
+ postponed=version
+ native.download()
+}
+function UpdateNotice(){
+ const {lang}=useI18n(),ru=lang==='ru'
+ const {version,updateVersion:latest}=useVpn()
+ const [open,setOpen]=useState(false)
+ const close=()=>{postponed=latest;setOpen(false)}
+ useBackButton(open,7,close)
+ useEffect(()=>{
+   if(!latest||latest===postponed){setOpen(false);return}
+   // Never cover a checkout, consent prompt, or another sheet.
+   const ready=()=>!document.querySelector('.ui-scrim,[role="dialog"]')
+   if(ready()){setOpen(true);return}
+   const watch=new MutationObserver(()=>{
+     if(ready()){watch.disconnect();setOpen(true)}
+   })
+   watch.observe(document.body,{subtree:true,childList:true})
+   return ()=>watch.disconnect()
+ },[latest])
+ if(!open||!latest)return null
+ const title=ru?'Вышла новая версия':'New version available'
+ return <PayDialog label={title} onClose={close}>
+   <section className="vpn-release">
+     <Artwork name="refresh" size={76}/>
+     <h2>{title}</h2>
+     <div className="vpn-release-versions" dir="ltr">
+       <span>{version}</span><ArrowRight size={18}/><strong>{latest}</strong>
+     </div>
+     <p>{ru?'Скачайте APK и подтвердите установку в Android.':'Download the APK and confirm installation in Android.'}</p>
+     <div className="vpn-release-actions">
+       <button className="ui-btn lg" onClick={e=>dismissSheet(e.currentTarget,close)}><Clock3 size={18}/>{ru?'Позже':'Later'}</button>
+       <button className="ui-btn primary lg" onClick={()=>{downloadUpdate(latest);setOpen(false)}}><Download size={19}/>{ru?'Обновить':'Update'}</button>
+     </div>
+   </section>
+ </PayDialog>
+}
+
 export function AppHeader({page,onNavigate,back}){
  const {t}=useI18n(),detailsOpen=useDetails()
  const bell=useRef(null)
@@ -51,6 +92,7 @@ export function AppHeader({page,onNavigate,back}){
    <button className="ak-brand" onClick={()=>{applyPlan(null);onNavigate('home')}} aria-label={t('nav_home')}><BrandLockup size={32}/></button>
    {goBack?inbox:<button className="ak-tbtn" data-account onClick={()=>onNavigate('profile')} aria-label={t('profile_title')}><User/></button>}
   </header>
+  {page==='home'&&!notifications&&<UpdateNotice/>}
   {notifications&&<NotificationPanel onClose={()=>toggle(false)} buttonRef={bell}/>}
  </>
 }
@@ -164,36 +206,14 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    fit()
    return ()=>observer.disconnect()
  },[])
- // Drive the cover and controls from the same native scroll position as the cards.
- // Swiper still commits only the chosen subscription when the scroll has settled.
+ // Native scroll drives the visuals. Only change focusability after a selection.
  useLayoutEffect(()=>{
-   const root=homeRef.current,track=root.querySelector('.vpn-top .ui-swiper-track')
-   if(!track)return
-   const fill=root.querySelector('.vpn-fill'),bottom=root.querySelector('.vpn-bottom')
-   let width=track.getBoundingClientRect().width,last=-1
-   const sync=()=>{
-     if(!width)return
-     // Snap subpixel rounding at both ends on fractional Android display scales.
-     const offset=Math.abs(track.scrollLeft)-width*(subs.length-1)
-     const fraction=offset<1?0:offset>width-1?1:offset/width
-     if(fraction===last)return
-     last=fraction
-     fill.classList.toggle('buying',fraction>0)
-     fill.style.setProperty('--buy',String(fraction))
-     bottom.style.setProperty('--buy',String(fraction))
-     bottom.inert=fraction>0.01
-   }
-   const resize=new ResizeObserver(([entry])=>{width=entry.contentRect.width;sync()})
-   resize.observe(track)
-   track.addEventListener('scroll',sync,{passive:true})
-   sync()
-   return ()=>{track.removeEventListener('scroll',sync);resize.disconnect()}
- },[subs.length])
+   homeRef.current.querySelector('.vpn-bottom').inert=plus
+ },[plus])
  const [reset,realign]=useState(0)
  const bars=pingMode()==='bars'
  const announcement=v.owner===id?v.announcement:''
  const closePicker=()=>{show(false);searchNodes('')}
- const [dismissed,dismiss]=useState(false)
  const [,redraw]=useState(0)
  const connected=v.state==='on',busy=['starting','stopping'].includes(v.state)
  const active=sub.status==='active'&&sub.has_link
@@ -258,7 +278,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  useEffect(()=>{if(connected)localStorage.setItem('down','1')},[connected])
  const start=e=>{
    if(!e.isPrimary||e.button!==0||busy||drawer||!e.currentTarget.contains(e.target)||
-      e.target.closest('.vpn-server,.vpn-tools,.vpn-warning,.vpn-update,.vpn-bottom.scrollable'))return
+      e.target.closest('.vpn-server,.vpn-tools,.vpn-warning,.vpn-bottom.scrollable'))return
    const home=e.currentTarget
    drag.current={fill:home.querySelector('.vpn-fill'),id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,connected,
      travel:Math.max(1,home.clientHeight-home.querySelector('.vpn-top').offsetHeight)}
@@ -309,9 +329,11 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    return group==='bridges'?bridge:group==='lte'?lte:!bridge&&!lte
  }):[]
  const canProbe=active&&!loading&&!v.pinging&&!!chosen
- return <div ref={homeRef} className={'vpn-home'+(expanded?' online':plus?' shopping':'')}
+ return <div ref={homeRef} style={{'--buy-start':(100-100/subs.length)+'%'}}
+   className={'vpn-home'+(expanded?' online':'')+(plus?' shopping':'')}
    onPointerDown={start} onPointerMove={progress} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
    <div className="vpn-fill"><div className="vpn-wave">{wave}</div></div>
+   <div className="vpn-buy-fill" aria-hidden="true"/>
    <div className="vpn-top">
     <Swiper index={plus?subs.length:at} onIndex={choosePlan} reset={reset} settleOnly arrows
      label={t('nav_subscription')} prevLabel={t('home_prev_sub')} nextLabel={t('home_next_sub')}
@@ -330,7 +352,6 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
     <p>{announcement}</p>
    </aside>}
    {issue||failed?<button className="vpn-warning" onClick={()=>{native.clearError();if(failed)load()}}>{issue||failed}</button>:null}
-   {v.update==='available'&&!dismissed&&<div className="vpn-update"><button onClick={()=>native.download()}>{tr('Доступно обновление','Update available')}</button><button onClick={()=>dismiss(true)}>{tr('Позже','Later')}</button></div>}
    <div className="vpn-controls">
    {active&&<div className="vpn-tools">
     <button className="vpn-refresh" disabled={loading||v.pinging} onClick={load} aria-label={tr('Обновить подписку','Refresh subscription')}>
