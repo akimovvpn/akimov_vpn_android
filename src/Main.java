@@ -37,12 +37,16 @@ public final class Main extends Activity {
     private volatile Tunnel.Request asking;
     private int safeTop,safeBottom;
     private boolean typing;
-    private byte[] export;
+    private String version="";
+    private String lastSnapshot="";
+    private List<Object> lastState;
     private ValueCallback<Uri[]> chooser;
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("vpn",0);
+        History.init(this);
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(PackageManager.NameNotFoundException ignored){}
         link(getIntent());
         web=new WebView(this);
         web.setBackgroundColor(Color.rgb(9,10,9));
@@ -100,6 +104,13 @@ public final class Main extends Activity {
                 String path=uri.getPath();
                 if(!"https".equals(uri.getScheme())||!"akimov.bid".equals(uri.getAuthority())||path==null||path.contains(".."))return denied();
                 if(!req.isForMainFrame()&&path.startsWith("/api/v1/"))return Fixture.enabled?denied():null;
+                if(!req.isForMainFrame()&&path.equals("/vpn-history")){
+                    try{
+                        byte[] json=History.page(uri).toString().getBytes("UTF-8");
+                        return new WebResourceResponse("application/json","UTF-8",200,"OK",
+                            Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(json));
+                    }catch(Exception ex){return denied();}
+                }
                 if(!req.isForMainFrame()&&path.matches("/app-icon/[a-zA-Z0-9_.]+"))return appIcon(path.substring(10));
                 if(req.isForMainFrame())path="/index.html";
                 if(!path.matches("/[\\w/.-]+"))return denied();
@@ -177,14 +188,13 @@ public final class Main extends Activity {
         super.onActivityResult(request,result,data);
         if(request==3){
             Tunnel.Request r=asking;asking=null;
-            if(result==RESULT_OK&&r!=null)connect(r);else Tunnel.error="permission";
-        }else if(request==4&&export!=null){
-            byte[] bytes=export;export=null;
+            if(result==RESULT_OK&&r!=null)connect(r);else{Tunnel.error="permission";History.event("VPN permission denied");}
+        }else if(request==4){
             if(result==RESULT_OK&&data!=null&&data.getData()!=null){
                 Uri dst=data.getData();
                 io.execute(()->{
-                    try(OutputStream o=getContentResolver().openOutputStream(dst,"wt")){o.write(bytes);}
-                    catch(Exception e){Tunnel.error="save";}
+                    try(OutputStream o=getContentResolver().openOutputStream(dst,"wt")){History.export(o);}
+                    catch(Exception e){Tunnel.error="save";History.event("Export failed");}
                 });
             }
         }else if(request==5&&chooser!=null){
@@ -235,12 +245,12 @@ public final class Main extends Activity {
                 synchronized(Main.this){
                     if(generation.get()!=epoch)return;
                     owner=id;nodes=next.nodes;announcement=next.announcement;latency=new int[nodes.size()];loading="";
-                    Tunnel.log("Subscription refreshed · "+nodes.size());
+                    History.event("Subscription refreshed · "+nodes.size());
                 }
             }catch(Exception|LinkageError e){
                 synchronized(Main.this){
                     if(generation.get()!=epoch)return;
-                    loading="";loadError=id;Tunnel.log("Refresh failed · "+e.getClass().getSimpleName());
+                    loading="";loadError=id;History.event("Refresh failed · "+e.getClass().getSimpleName());
                 }
             }
         });
@@ -256,6 +266,7 @@ public final class Main extends Activity {
         final int offset=first,epoch=generation.get();
         List<Core.Node> list=key.isEmpty()?nodes:Collections.singletonList(nodes.get(offset));
         Arrays.fill(latency,offset,offset+list.size(),0);
+        lastState=null;
         probeTarget=key;
         probing=true;
         ResultReceiver cb=new ResultReceiver(ui){
@@ -272,18 +283,25 @@ public final class Main extends Activity {
         io.execute(()->{try{Probes.start(this,list,cb);}catch(Exception e){Fixture.failure(e.toString());cb.send(-1,Bundle.EMPTY);}});
     }
     private synchronized String snapshot()throws Exception{
+        String state=asking!=null?"starting":Tunnel.state,active=Tunnel.active,selected=Tunnel.selected,error=Tunnel.error;
+        String checked=update;
+        boolean auto=prefs.getBoolean("auto",false);
+        List<Object> key=Arrays.asList(state,active,selected,error,checked,auto,generation.get(),owner,loading,loadError);
+        if(!probing&&key.equals(lastState))return lastSnapshot;
         JSONArray list=new JSONArray();
         for(int i=0;i<nodes.size();i++){
             Core.Node node=nodes.get(i);
             boolean pending=probing&&latency[i]==0&&(probeTarget.isEmpty()||node.key.equals(probeTarget));
             list.put(node.info().put("ms",latency[i]).put("pending",pending));
         }
-        return new JSONObject().put("state",asking!=null?"starting":Tunnel.state).put("active",Tunnel.active).put("selected",Tunnel.selected)
-            .put("error",Tunnel.error).put("nodes",list).put("owner",owner).put("announcement",announcement).put("loading",loading)
-            .put("version",getPackageManager().getPackageInfo(getPackageName(),0).versionName)
-            .put("failed",loadError).put("pinging",probing).put("update",update).put("auto",prefs.getBoolean("auto",false)).toString();
+        String raw=new JSONObject().put("state",state).put("active",active).put("selected",selected)
+            .put("error",error).put("nodes",list).put("owner",owner).put("announcement",announcement).put("loading",loading)
+            .put("version",version).put("failed",loadError).put("pinging",probing).put("update",checked).put("auto",auto).toString();
+        lastState=probing?null:key;
+        return lastSnapshot=raw;
     }
     public final class Bridge {
+        private String delivered;
         @JavascriptInterface public void barIcons(boolean darkTop,boolean darkBottom){
             ui.post(()->{
                 if(isDestroyed())return;
@@ -300,6 +318,12 @@ public final class Main extends Activity {
             });
         }
         @JavascriptInterface public String snapshot(){try{return Main.this.snapshot();}catch(Exception e){return "{}";}}
+        @JavascriptInterface public String poll(){
+            String value=snapshot();
+            if(value==delivered&&deep.isEmpty())return "";
+            delivered=value;
+            return value;
+        }
         @JavascriptInterface public String takeLink(){String d=deep;deep="";return d;}
         @JavascriptInterface public void open(String url){ui.post(()->external(Uri.parse(url)));}
         @JavascriptInterface public void removedDevice(String id,String hwid){
@@ -309,7 +333,7 @@ public final class Main extends Activity {
         }
         @JavascriptInterface public void clearError(){Tunnel.error="";}
         @JavascriptInterface public void stop(){ui.post(()->{asking=null;Tunnel.stop(Main.this);});}
-        @JavascriptInterface public void logout(){reset();stop();synchronized(Tunnel.class){Tunnel.events.clear();}}
+        @JavascriptInterface public void logout(){reset();ui.post(()->{asking=null;Tunnel.stop(Main.this);Tunnel.worker.execute(History::clear);});}
         @JavascriptInterface public void refresh(String id,String url){
             if(id.matches("-?[0-9]+:[1-9][0-9]*")&&url.startsWith("https://"))load(id,url);
         }
@@ -335,10 +359,8 @@ public final class Main extends Activity {
             }
             return arr.toString();
         }
-        @JavascriptInterface public String connections(){return Tunnel.connections(Main.this).toString();}
-        @JavascriptInterface public String log(){return Tunnel.markdown();}
+        @JavascriptInterface public void clearHistory(){History.clear();}
         @JavascriptInterface public void save(){ui.post(()->{
-            export=Tunnel.markdown().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("text/markdown").putExtra(Intent.EXTRA_TITLE,"akimov-vpn.md"),4);}
             catch(ActivityNotFoundException e){Tunnel.error="save";}

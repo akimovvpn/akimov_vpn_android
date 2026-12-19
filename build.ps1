@@ -14,6 +14,18 @@ Write-Output "Building $Version ($code)"
 $variant=if($Smoke){'smoke'}elseif($Release){'release'}else{'debug'}
 $dir="out/$variant"
 $pkg=if($Smoke){'bid.akimov.vpn.smoke'}else{'bid.akimov.vpn'}
+# Vite chunks have hashed names. Keep old chunks and obsolete Java classes out of subsequent APKs.
+foreach($path in 'out',$dir,"$dir/assets","$dir/classes","$dir/gen","$dir/dex"){
+ if(!(Test-Path -LiteralPath $path)){continue}
+ $item=Get-Item -LiteralPath $path -Force
+ $expected=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot $path))
+ if($item.FullName -ne $expected -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+   throw "Unexpected build directory $path"
+ }
+ if($path -in 'out',$dir){continue}
+ if(Get-ChildItem -LiteralPath $item.FullName -Attributes ReparsePoint -Recurse -Force){throw "Link in build directory $path"}
+ Remove-Item -LiteralPath $item.FullName -Force -Recurse
+}
 New-Item -ItemType Directory -Force "$dir/classes","$dir/dex","$dir/assets" | Out-Null
 if($Smoke){node web/build.cjs $Cabinet "$dir/assets/www" $variant;Assert-Built}
 else{

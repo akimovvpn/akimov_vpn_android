@@ -8,7 +8,7 @@ $dir=New-Item -ItemType Directory -Force "$PSScriptRoot/../res/drawable-xxxhdpi"
 function Write-AkimovMark([string]$name,[int]$pixels,[float]$scale,[Color]$color) {
     $canvas=[Bitmap]::new($pixels,$pixels)
     $g=[Graphics]::FromImage($canvas)
-    $pen=[Pen]::new($color,5.5)
+    $pen=[Pen]::new($color,5.2)
     $brush=[SolidBrush]::new($color)
     try {
         $g.SmoothingMode=[SmoothingMode]::AntiAlias
@@ -20,7 +20,7 @@ function Write-AkimovMark([string]$name,[int]$pixels,[float]$scale,[Color]$color
         $g.DrawLine($pen,-8,14,-0.5,-10.5)
         $g.DrawLine($pen,7,1,11.6,-14)
         $g.DrawLine($pen,14,14,20,-5.6)
-        $g.FillEllipse($brush,0.25,11.25,5.5,5.5)
+        $g.FillEllipse($brush,0.4,11.4,5.2,5.2)
         $canvas.Save((Join-Path $dir "$name.png"),[Imaging.ImageFormat]::Png)
     } finally {
         $g.Dispose()
@@ -29,5 +29,5 @@ function Write-AkimovMark([string]$name,[int]$pixels,[float]$scale,[Color]$color
         $brush.Dispose()
     }
 }
-Write-AkimovMark akimov_mark 432 5 ([Color]::FromArgb(173,250,198))
+Write-AkimovMark akimov_mark 432 5 ([Color]::FromArgb(9,24,20))
 Write-AkimovMark vpn_status 96 1.94 ([Color]::White)

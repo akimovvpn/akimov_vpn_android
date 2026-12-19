@@ -18,6 +18,8 @@ final class Core {
         if(!res.optBoolean("success")){
             // Core errors can contain credentials. Never forward them to the UI or logcat.
             Fixture.failure(res.optString("error"));
+            if(args.has("xrayJson")&&"runXray".equals(method)&&args.optString("xrayJson").contains("xray.tun.fd"))
+                History.startupFailure(res.optString("error"));
             throw new IOException("Xray: "+method);
         }
         return res.opt("data");
@@ -259,7 +261,7 @@ final class Core {
         return config.put("routing",routing.put("rules",rules)).put("outbounds",outs);
     }
 
-    static JSONObject tunnel(Node node,JSONObject prefs,String dir,int fd,String access) throws Exception {
+    static JSONObject tunnel(Node node,JSONObject prefs,String dir,int fd,Diagnostics trace) throws Exception {
         JSONObject config=profile(node,prefs);
         JSONObject sniff=new JSONObject().put("enabled",true).put("routeOnly",true)
             .put("destOverride",new JSONArray(Arrays.asList("http","tls","quic","fakedns")));
@@ -267,7 +269,8 @@ final class Core {
         inbound.getJSONObject("settings").put("mtu",1500).put("name","akimov");
         config.put("inbounds",new JSONArray().put(inbound));
         config.put("env",new JSONObject().put("xray.tun.fd",Integer.toString(fd)).put("xray.location.asset",dir));
-        config.put("log",new JSONObject().put("loglevel","warning").put("error","none").put("access",access));
+        config.put("log",new JSONObject().put("loglevel","info")
+            .put("error",trace.info.getPath()).put("access",trace.access.getPath()));
         return config;
     }
 }

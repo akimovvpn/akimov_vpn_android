@@ -7,7 +7,6 @@ import android.os.*;
 import java.util.concurrent.*;
 import java.io.*;
 import java.util.*;
-import java.util.regex.*;
 import libXray.LibXray;
 import org.json.*;
 
@@ -17,11 +16,8 @@ public final class Tunnel extends VpnService {
     static volatile String state="idle",error="",active="",selected="";
     static volatile Request pending;
     static volatile Tunnel running;
-    static final Deque<String> events=new ArrayDeque<>();
     private ParcelFileDescriptor tun;
-    private static volatile Map<String,String> routes=Collections.emptyMap();
-    private final Handler handler=new Handler(Looper.getMainLooper());
-    private static final Pattern ACCESS=Pattern.compile("accepted (?:(tcp|udp):)?(\\S+) \\[([^\\]]+)\\]");
+    private Diagnostics trace;
 
     static final class Request {
         final String id;
@@ -30,40 +26,6 @@ public final class Tunnel extends VpnService {
         Request(String id,Core.Node node,JSONObject prefs){this.id=id;this.node=node;this.prefs=prefs;}
     }
 
-    static synchronized void log(String msg){
-        if(events.size()==120)events.removeFirst();
-        events.addLast(new java.text.SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date())+"  "+msg);
-    }
-    static synchronized String markdown(){
-        StringBuilder text=new StringBuilder("# акимов vpn · Android "+Build.VERSION.RELEASE+"\n\n```text\n");
-        for(String line:events)text.append(line).append('\n');
-        return text.append("```\n").toString();
-    }
-    static File access(Context ctx){return new File(ctx.getCacheDir(),"current-access.log");}
-    static JSONArray connections(Context ctx){
-        JSONArray result=new JSONArray();
-        try(RandomAccessFile r=new RandomAccessFile(access(ctx),"r")){
-            r.seek(Math.max(0,r.length()-65536));
-            String line;ArrayDeque<JSONObject> tail=new ArrayDeque<>();
-            while((line=r.readLine())!=null){
-                Matcher m=ACCESS.matcher(line);if(!m.find())continue;
-                String[] parts=m.group(3).split("\\s+");
-                String tag=parts[parts.length-1];
-                tail.addFirst(new JSONObject().put("to",m.group(2)).put("network",m.group(1)).put("route",routes.containsKey(tag)?routes.get(tag):tag));
-                if(tail.size()>150)tail.removeLast();
-            }
-            for(JSONObject item:tail)result.put(item);
-        }catch(Exception ignored){}
-        return result;
-    }
-    private final Runnable trim=new Runnable(){public void run(){
-        if(running!=Tunnel.this)return;
-        worker.execute(()->{
-            File f=access(Tunnel.this);
-            if(f.length()>1048576)try(RandomAccessFile out=new RandomAccessFile(f,"rw")){out.setLength(0);}catch(IOException ignored){}
-        });
-        handler.postDelayed(this,30000);
-    }};
     static void stop(Context c){
         pending=null;
         if(running!=null)c.startService(new Intent(c,Tunnel.class).setAction(STOP));
@@ -72,7 +34,7 @@ public final class Tunnel extends VpnService {
         super.onCreate();running=this;
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel("tunnel","VPN",NotificationManager.IMPORTANCE_LOW));
-        handler.postDelayed(trim,30000);
+        History.init(this);
     }
     Notification notice(boolean on){
         boolean ru=getSharedPreferences("vpn",0).getString("lang","ru").equals("ru");
@@ -121,7 +83,8 @@ public final class Tunnel extends VpnService {
                 LibXray.registerDialerController(fd->protect((int)fd));
                 tun=b.establish();
                 if(tun==null)throw new IOException();
-                JSONObject cfg=Core.tunnel(req.node,req.prefs,dir,tun.getFd(),access(this).getPath());
+                trace=new Diagnostics(this);
+                JSONObject cfg=Core.tunnel(req.node,req.prefs,dir,tun.getFd(),trace);
                 JSONArray outs=cfg.getJSONArray("outbounds");
                 Map<String,String> tags=new HashMap<>();
                 for(int i=0;i<outs.length();i++){
@@ -129,13 +92,14 @@ public final class Tunnel extends VpnService {
                     String protocol=o.optString("protocol");
                     tags.put(o.optString("tag"),protocol.equals("freedom")?"Direct":protocol.equals("blackhole")?"Block":protocol.equals("dns")?"DNS":"VPN");
                 }
-                routes=tags;
+                trace.start(tags);
+                History.event("Starting · "+req.node.label+" · "+mode);
                 Core.call("runXray",new JSONObject().put("xrayJson",cfg.toString()));
                 if(req!=pending){cleanup();state="idle";stopSelfResult(startId);return;}
-                active=req.id;selected=req.node.key;state="on";log("Xray started · "+mode);
+                active=req.id;selected=req.node.key;state="on";History.event("Xray started · "+req.node.label);
                 getSystemService(NotificationManager.class).notify(9,notice(true));
             }catch(Exception|LinkageError ex){
-                Fixture.failure(ex.toString());log("VPN start failed · "+ex.getClass().getSimpleName());
+                Fixture.failure(ex.toString());History.event("VPN start failed · "+ex.getClass().getSimpleName());
                 cleanup();if(error.isEmpty())error="start";state="idle";stopSelfResult(startId);
             }
         });
@@ -143,15 +107,16 @@ public final class Tunnel extends VpnService {
     }
     private void cleanup(){
         if(tun!=null){
-            try{Core.call("stopXray",new JSONObject());}catch(Exception|LinkageError ignored){}
+            try{Core.call("stopXray",new JSONObject());}catch(Exception|LinkageError ignored){History.event("Xray stop failed");}
             try{tun.close();}catch(IOException ignored){}
-            tun=null;log("Xray stopped");
+            tun=null;
+            if(trace!=null){trace.close();trace=null;}
+            History.event("Xray stopped");
         }
-        access(this).delete();active="";selected="";
+        active="";selected="";
     }
-    @Override public void onRevoke(){pending=null;stopSelf();}
+    @Override public void onRevoke(){History.event("VPN permission revoked");pending=null;stopSelf();}
     @Override public void onDestroy(){
-        handler.removeCallbacks(trim);
         if(running==this)running=null;
         worker.execute(()->{cleanup();if(running==null)state="idle";});
         stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();

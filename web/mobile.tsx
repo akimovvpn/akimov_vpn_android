@@ -75,9 +75,9 @@ export function useMobile(status,page,setPage,setSub){
   if(status==='ready'&&page==='home'&&!details&&current.active)setSub(Number(current.active.split(':')[1]))
   function tick(){
    if(document.hidden)return
-   const raw=native.snapshot()
-   if(raw!==snap){snap=raw;current=JSON.parse(raw);emit()}
-   const d=native.takeLink()
+   const raw=snap?native.poll():native.snapshot()
+   if(raw&&raw!==snap){snap=raw;current=JSON.parse(raw);emit()}
+   const d=raw?native.takeLink():''
    if(d.startsWith('akimovvpn://oauth/'))oauthCallback?.(new URL(d).searchParams)
    else if(d)waiting=d
    if(!waiting||status!=='ready')return
@@ -144,6 +144,7 @@ function Location({node}){
  return <><span className="vpn-flag">{isAuto(node.name)?<Artwork name="bolt" size={38}/>:mark||<Artwork name="server" size={34}/>}</span>
   <span className="ui-item-body"><b>{name||'VPN'}</b>{rest.length>0&&<small>{rest.join(' · ')}</small>}</span></>
 }
+const wave=Array.from({length:96},(_,i)=><i key={i} style={{height:6+Math.sin(i*.15)**2*6+18*Math.exp(-((i-46)**2)/5)+7*Math.exp(-((i-80)**2)/10)}}/>)
 export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}){
  const {t,lang}=useI18n(),tr=(ru,en)=>lang==='ru'?ru:en
  const confirm=useConfirm(),v=useVpn(),id=data.id+':'+sub.id
@@ -172,7 +173,8 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const connected=v.state==='on',busy=['starting','stopping'].includes(v.state)
  const active=sub.status==='active'&&sub.has_link
  const nodes=v.owner===id?v.nodes:[]
- const chosen=nodes.find(n=>n.key===(v.active===id?v.selected:localStorage.getItem('node.'+id)))||nodes[0]
+ const selection=v.active===id?v.selected:localStorage.getItem('node.'+id)
+ const chosen=nodes.find(n=>n.key===selection)||nodes[0]
  const starred=new Set(JSON.parse(localStorage.getItem('fav.'+id)||'[]'))
  const load=async()=>{
    if(!active)return
@@ -198,7 +200,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  useBackButton(drawer,4,closePicker)
  const select=(node)=>{
    localStorage.setItem('node.'+id,node.key);redraw(n=>n+1);closePicker()
-   if(connected)native.start(id,node.key,JSON.stringify(preferences()),lang)
+   if(connected&&node.key!==v.selected)native.start(id,node.key,JSON.stringify(preferences()),lang)
  }
  const choosePlan=async index=>{
    if(busy){realign(n=>n+1);return}
@@ -233,7 +235,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    if(!e.isPrimary||e.button!==0||busy||drawer||!e.currentTarget.contains(e.target)||
       e.target.closest('.vpn-server,.vpn-tools,.vpn-warning,.vpn-update,.vpn-bottom.scrollable'))return
    const home=e.currentTarget
-   drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,connected,
+   drag.current={fill:home.querySelector('.vpn-fill'),id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,connected,
      travel:Math.max(1,home.clientHeight-home.querySelector('.vpn-top').offsetHeight)}
  }
  const progress=e=>{
@@ -247,7 +249,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      home.setPointerCapture(p.id)
      home.classList.add('moving')
    }
-   if(p.axis==='y'&&(!plus||connected))home.style.setProperty('--pull',String(Math.min(1,Math.max(0,+p.connected+y/p.travel))))
+   if(p.axis==='y'&&(!plus||connected))p.fill.style.setProperty('--pull',String(Math.min(1,Math.max(0,+p.connected+y/p.travel))))
  }
  const end=e=>{
    const p=drag.current
@@ -255,7 +257,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    drag.current=null
    const home=e.currentTarget
    home.classList.remove('moving')
-   home.style.removeProperty('--pull')
+   p.fill.style.removeProperty('--pull')
    if(e.type!=='pointerup'||busy||connected!==p.connected)return
    const x=e.clientX-p.x,y=e.clientY-p.y,d=y*(connected?-1:1)
    const flick=d>42&&d/(e.timeStamp-p.time)>.6
@@ -282,7 +284,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const canProbe=active&&!loading&&!v.pinging&&!!chosen
  return <div ref={homeRef} className={'vpn-home'+(expanded?' online':plus?' shopping':'')}
    onPointerDown={start} onPointerMove={progress} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-   <div className="vpn-fill"><div className="vpn-wave">{Array.from({length:96},(_,i)=><i key={i} style={{height:6+Math.sin(i*.15)**2*6+18*Math.exp(-((i-46)**2)/5)+7*Math.exp(-((i-80)**2)/10)}}/>)}</div></div>
+   <div className="vpn-fill"><div className="vpn-wave">{wave}</div></div>
    <div className="vpn-top">
     <Swiper index={plus?subs.length:at} onIndex={choosePlan} reset={reset} settleOnly arrows
      label={t('nav_subscription')} prevLabel={t('home_prev_sub')} nextLabel={t('home_next_sub')}

@@ -1,4 +1,4 @@
-import {useState,useEffect,useMemo} from 'react'
+import {useState,useEffect,useMemo,useRef} from 'react'
 import {ChevronRight,ChevronLeft,Trash2,ArrowUp,Plus,Download,Check,ChevronDown} from 'lucide-react'
 import {useBackButton} from '@/components/BackButtonContext'
 import {useConfirm} from '@/components/ui/confirm'
@@ -19,12 +19,86 @@ function Choice({checked,onClick,children,app}){
   <span className="ui-item-body">{children}</span><span className="vpn-tick">{checked&&<Check size={14}/>}</span>
  </button>
 }
-function Connection({row}){
+function Connection({row,history,app}){
  const endpoint=row.to.match(/^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/)
- const host=endpoint?.[1]||endpoint?.[2]||row.to
- const detail=[row.network?.toUpperCase(),endpoint?.[3]].filter(Boolean).join(' · ')
+ const host=row.domain||endpoint?.[1]||endpoint?.[2]||row.to
+ const detail=[row.network?.toUpperCase(),row.domain?row.to:endpoint?.[3],stamp(row.stamp,history)].filter(Boolean).join(' · ')
  return <div className="ui-item"><span className="ui-item-body"><span className="ui-item-title wrap">{host}</span>
-  {detail&&<small className="ui-item-sub">{detail}</small>}</span><Badge route={row.route}/></div>
+  {history&&<small className="ui-item-sub wrap">{app}</small>}
+  <small className="ui-item-sub wrap">{detail}</small></span><Badge route={row.route}/></div>
+}
+function stamp(value,full){
+ const date=new Date(Number(value)),pad=n=>String(n).padStart(2,'0')
+ return (full?pad(date.getDate())+'.'+pad(date.getMonth()+1)+' ':'')+pad(date.getHours())+':'+pad(date.getMinutes())+':'+pad(date.getSeconds())
+}
+function Diagnostics({history,close,tr}){
+ const confirm=useConfirm(),content=useRef(null)
+ const [tab,setTab]=useState('flow'),[selected,select]=useState(null)
+ const [query,filter]=useState(''),[route,setRoute]=useState(''),[pages,paginate]=useState([])
+ const [data,setData]=useState(null),[error,fail]=useState(false),[reload,reloadNow]=useState(0)
+ const kind=history?tab:selected?'live':'apps'
+ const back=()=>{
+  if(!selected)return close()
+  select(null);filter('');paginate([])
+ }
+ useBackButton(!!selected,7,back)
+ const before=pages.at(-1)||''
+ useEffect(()=>{
+  let stopped=false,timer,revision=''
+  setData(null);fail(false)
+  if(content.current)content.current.scrollTop=0
+  async function load(){
+   if(stopped)return
+   if(!document.hidden){
+    const params=new URLSearchParams({kind,route,q:query.trim(),owner:selected?.owner||'',before,since:revision})
+    try{
+     const response=await fetch('/vpn-history?'+params,{cache:'no-store'})
+     if(!response.ok)throw Error()
+     const result=await response.json()
+     if(stopped)return
+     if(result.rows){revision=String(result.revision);setData(result)}
+     fail(result.failed)
+    }catch{if(!stopped)fail(true)}
+   }
+   if(!stopped&&!before)timer=setTimeout(load,1600)
+  }
+  timer=setTimeout(load,query?220:0)
+  return ()=>{stopped=true;clearTimeout(timer)}
+ },[kind,selected,route,query,before,reload])
+ const clear=async()=>{
+  if(!await confirm({title:tr('Очистить журнал?','Clear logs?'),body:tr('История соединений, события VPN и журнал Xray будут удалены с этого устройства.','This removes connection history, VPN events and Xray logs from this device.'),confirmLabel:tr('Очистить','Clear'),cancelLabel:tr('Отмена','Cancel'),danger:true}))return
+  native.clearHistory();setData(null);paginate([]);reloadNow(i=>i+1)
+ }
+ const appName=row=>row.app||(row.owner==='unknown'?tr('Неизвестное приложение','Unknown app'):row.owner)
+ const title=history?tr('Журнал событий','Event log'):selected?appName(selected):tr('Соединения','Connections')
+ return <>
+  <div className="vpn-caption"><button onClick={back} aria-label={tr('Назад','Back')}><ChevronLeft size={20}/></button><h2>{title}</h2>
+   {history&&<button aria-label={tr('Очистить журнал','Clear logs')} onClick={clear}><Trash2 size={17}/></button>}</div>
+  {history&&<Segmented label={title} value={tab} onChange={id=>{setTab(id);paginate([]);filter('');setRoute('')}} options={[
+    {id:'flow',label:tr('История','History')},{id:'xray',label:'Xray'},{id:'vpn',label:'VPN'}]}/>}
+  <SearchField value={query} onChange={s=>{filter(s);paginate([])}} placeholder={tr('Поиск','Search')}/>
+  {!history&&<Segmented label={tr('Маршрут','Route')} value={route} onChange={id=>{setRoute(id);paginate([])}} options={['',...routes].map(id=>({id,label:id||tr('Все','All')}))}/>}
+  <div className="vpn-content vpn-diagnostics" ref={content}>
+   {error&&<p role="alert">{tr('Ошибка журнала. Проверьте свободное место.','Log error. Check available storage.')}</p>}
+   {kind==='apps'&&<p>{tr('Текущий сеанс · Выберите приложение. Архив доступен в журнале событий.','Current session · Select an app. Past connections are in Event log.')}</p>}
+   {data?.rows.length?<div className="ui-list">{data.rows.map(row=>kind==='apps'?
+    <button className="ui-item" key={row.owner} data-owner={row.owner} onClick={()=>{select(row);filter('');paginate([])}}>
+     {row.pkg?<img loading="lazy" src={'/app-icon/'+encodeURIComponent(row.pkg)} alt="" width="34" height="34"/>:<Artwork name="devices"/>}
+     <span className="ui-item-body"><span className="ui-item-title wrap">{appName(row)}</span>
+      {row.pkg&&<small className="ui-item-sub wrap">{row.pkg}</small>}</span><b>{row.total}</b><ChevronRight className="ui-chev"/>
+    </button>:row.to?<Connection key={row.id} row={row} history={history} app={appName(row)}/>:
+    <div key={row.id} className="vpn-logline"><small>{stamp(row.stamp,true)}</small><code>{row.message}</code></div>)}</div>:
+    data?<p role="status">{query||route?tr('Ничего не найдено','No results'):tr('Записи появятся при подключении к VPN.','Records appear when you use the VPN.')}</p>:!error&&<span className="ui-spin"/>}
+   {(!!pages.length||data?.more)&&<div className="vpn-tools">
+    {!!pages.length&&<button onClick={()=>paginate(pages.slice(0,-1))}>{tr('Новее','Newer')}</button>}
+    {data?.more&&<button onClick={()=>paginate([...pages,data.rows.at(-1).id])}>{tr('Раньше','Older')}</button>}
+   </div>}
+  </div>
+  {history&&<>
+   <p>{tr('Только на устройстве. В файл войдут все три раздела, включая приложения, домены и IP.','Stored on this device. The file includes all three tabs with apps, domains and IPs.')}</p>
+   <button className="ui-btn primary" onClick={()=>native.save()}><Download/>{tr('Сохранить .md','Save .md')}</button>
+  </>}
+ </>
 }
 
 export default function Options(){
@@ -32,8 +106,7 @@ export default function Options(){
  const vpn=useVpn(),confirm=useConfirm()
  const [page,show]=useState(''),[prefs,set]=useState(preferences)
  const [query,filter]=useState(''),[draft,edit]=useState({kind:'domain',value:'',target:'vpn'})
- const [list,rows]=useState([]),[error,fail]=useState('')
- const [route,selectRoute]=useState(''),[choosing,choose]=useState(false)
+ const [error,fail]=useState(''),[choosing,choose]=useState(false)
  const kinds={domain:tr('Домен','Domain'),full:tr('Точный домен','Exact domain'),ip:'IP / CIDR',geoip:'GeoIP',geosite:'GeoSite',regexp:tr('Регулярное выражение','Regular expression')}
  const modes={all:tr('Все приложения','All apps'),except:tr('Кроме выбранных','Except selected'),only:tr('Только выбранные','Only selected')}
  const [ping,setPing]=useState(pingMode)
@@ -46,18 +119,9 @@ export default function Options(){
   ['docs','log',tr('Журнал событий','Event log')],
   ['refresh','update',tr('Обновления','Updates')]
  ]
- const close=()=>{show('');filter('');fail('');set(preferences());choose(false);selectRoute('');rows([]);edit({kind:'domain',value:'',target:'vpn'})}
+ const close=()=>{show('');filter('');fail('');set(preferences());choose(false);edit({kind:'domain',value:'',target:'vpn'})}
  useBackButton(!!page,5,close)
  const apps=useMemo(()=>page==='apps'?JSON.parse(native.applications()).sort((a,b)=>a.name.localeCompare(b.name)):[],[page])
- useEffect(()=>{
-  if(page!=='connections')return
-  let previous=''
-  const refresh=()=>{
-   const raw=native.connections()
-   if(raw!==previous){previous=raw;rows(JSON.parse(raw))}
-  }
-  refresh();const timer=setInterval(refresh,1400);return ()=>clearInterval(timer)
- },[page])
  const save=()=>{
    if(prefs.mode==='only'&&!prefs.apps.length){fail(tr('Выберите приложения','Select apps'));return}
    if(prefs.dns&&!/^(?:https:\/\/[^\s]+|(?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]*:[a-f0-9:]+)$/i.test(prefs.dns)){
@@ -78,7 +142,6 @@ export default function Options(){
  }
  const title=entries.find(e=>e[1]===page)?.[2]
  const search=query.trim().toLowerCase()
- const matches=list.filter(r=>(!route||r.route===route)&&r.to.toLowerCase().includes(search))
  const filteredApps=apps.filter(a=>(a.name+' '+a.id).toLowerCase().includes(search))
  const empty=tr('Ничего не найдено','No results')
  const configured=page==='rules'||page==='dns'||page==='apps'
@@ -91,6 +154,7 @@ export default function Options(){
   </button>)}</div>
   {page&&<PayDialog label={title} onClose={close}>
    <section className="vpn-settings" data-page={page}>
+    {page==='connections'||page==='log'?<Diagnostics history={page==='log'} tr={tr} close={close}/>:<>
     <div className="vpn-caption"><button onClick={close} aria-label={t('nav_back')}><ChevronLeft size={20}/></button><h2>{title}</h2></div>
     <div className="vpn-content">
     {page==='ui'&&<>
@@ -98,13 +162,6 @@ export default function Options(){
      <Segmented label={tr('Пинг серверов','Server ping')} value={ping}
       onChange={mode=>{localStorage.setItem('vpn.ping',mode);setPing(mode)}}
       options={[{id:'numbers',label:tr('Числа','Numbers')},{id:'bars',label:tr('Полоски','Bars')}]}/>
-    </>}
-    {page==='connections'&&<>
-     <SearchField value={query} onChange={filter} placeholder={tr('Домен или IP-адрес','Domain or IP address')}/>
-     <Segmented label={tr('Маршрут','Route')} value={route} onChange={selectRoute} options={['',...routes].map(id=>({id,label:id||tr('Все','All')}))}/>
-     {matches.length?<><p>{tr('Текущий сеанс','Current session')}</p>
-      <div className="ui-list">{matches.map((row,i)=><Connection key={i} row={row}/>)}</div></>:
-      <p role="status">{list.length?empty:tr('Здесь появятся последние соединения VPN. После отключения список очищается.','Recent VPN connections appear here until you disconnect.')}</p>}
     </>}
     {page==='dns'&&<>
      <p>{tr('Оставьте поле пустым, чтобы использовать DNS из конфигурации Xray.','Leave blank to use the DNS in your Xray configuration.')}</p>
@@ -142,11 +199,6 @@ export default function Options(){
       <Segmented label={tr('Маршрут','Route')} value={draft.target} options={routes.map(label=>({id:label.toLowerCase(),label}))} onChange={target=>edit({...draft,target})}/>
       <button className="ui-btn" onClick={add}><Plus/>{tr('Добавить правило','Add rule')}</button>
     </>}
-    {page==='log'&&<>
-     <pre>{native.log()}</pre>
-     <p>{tr('Адреса, ключи и данные аккаунта не включены.','Addresses, keys and account details are excluded.')}</p>
-     <button className="ui-btn primary" onClick={()=>native.save()}><Download/>{tr('Сохранить .md','Save .md')}</button>
-    </>}
     {page==='update'&&<>
      <div className="vpn-version"><Artwork name="refresh" size={76}/><h3>акимов vpn</h3>
       <p>{tr('Версия','Version')} {vpn.version} · Android</p></div>
@@ -164,6 +216,7 @@ export default function Options(){
      {vpn.state==='on'&&<p>{tr('Изменения вступят в силу при следующем подключении.','Changes take effect on your next connection.')}</p>}
      {error&&<p role="alert">{error}</p>}
      <button className="ui-btn primary" disabled={page==='rules'&&!!draft.value.trim()} onClick={save}>{tr('Сохранить','Save')}</button>
+    </>}
     </>}
    </section>
   </PayDialog>}

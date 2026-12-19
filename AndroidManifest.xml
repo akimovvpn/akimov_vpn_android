@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="bid.akimov.vpn" android:versionCode="1006" android:versionName="0.1.6">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="bid.akimov.vpn" android:versionCode="1007" android:versionName="0.1.7">
  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -7,7 +7,7 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED"/>
  <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
  <application android:allowBackup="false" android:label="@string/app_name" android:icon="@mipmap/akimov" android:roundIcon="@mipmap/akimov" android:theme="@style/App" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
-  <activity android:label="акимов vpn" android:name="bid.akimov.vpn.Main" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
+  <activity android:label="@string/app_name" android:icon="@mipmap/akimov" android:name="bid.akimov.vpn.Main" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter>
     <action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/>
@@ -22,7 +22,7 @@
     <data android:scheme="https" android:host="akimov.bid" android:pathPrefix="/app/subscription/"/>
    </intent-filter>
   </activity>
-  <service android:name="bid.akimov.vpn.Tunnel" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="false" android:foregroundServiceType="systemExempted">
+  <service android:name="bid.akimov.vpn.Tunnel" android:label="@string/app_name" android:icon="@mipmap/akimov" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="false" android:foregroundServiceType="systemExempted">
     <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
     <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false"/>
   </service>
