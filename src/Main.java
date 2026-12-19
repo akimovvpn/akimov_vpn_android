@@ -32,6 +32,7 @@ public final class Main extends Activity {
     private volatile String owner="",loading="",loadError="",update="",deep="";
     private volatile int[] latency=new int[0];
     private volatile boolean probing;
+    private String probeTarget="";
     private final AtomicInteger generation=new AtomicInteger();
     private volatile Tunnel.Request asking;
     private int safeTop,safeBottom;
@@ -255,6 +256,7 @@ public final class Main extends Activity {
         final int offset=first,epoch=generation.get();
         List<Core.Node> list=key.isEmpty()?nodes:Collections.singletonList(nodes.get(offset));
         Arrays.fill(latency,offset,offset+list.size(),0);
+        probeTarget=key;
         probing=true;
         ResultReceiver cb=new ResultReceiver(ui){
             protected void onReceiveResult(int idx,Bundle data){
@@ -271,7 +273,11 @@ public final class Main extends Activity {
     }
     private synchronized String snapshot()throws Exception{
         JSONArray list=new JSONArray();
-        for(int i=0;i<nodes.size();i++)list.put(nodes.get(i).info().put("ms",latency[i]));
+        for(int i=0;i<nodes.size();i++){
+            Core.Node node=nodes.get(i);
+            boolean pending=probing&&latency[i]==0&&(probeTarget.isEmpty()||node.key.equals(probeTarget));
+            list.put(node.info().put("ms",latency[i]).put("pending",pending));
+        }
         return new JSONObject().put("state",asking!=null?"starting":Tunnel.state).put("active",Tunnel.active).put("selected",Tunnel.selected)
             .put("error",Tunnel.error).put("nodes",list).put("owner",owner).put("announcement",announcement).put("loading",loading)
             .put("version",getPackageManager().getPackageInfo(getPackageName(),0).versionName)

@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
-import {ChevronLeft,ChevronRight,ChevronDown,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search,Check} from 'lucide-react'
+import {ChevronLeft,ChevronRight,RefreshCw,Star,Gauge,ShieldCheck,Bell,User,Search} from 'lucide-react'
 import {getConnectInfo,getMe,completeOAuth} from '@/lib/api'
 import {plain} from '@/lib/api/client'
 import {oauthAuthorizationURL} from '@/lib/socialOAuth'
@@ -135,12 +135,20 @@ function Ping({ms,bars}){
   {[1,2,3,4].map(n=><i key={n} style={{opacity:n<=level?1:.22}}/>)}
  </small>
 }
-function Location({node,selected=false,bars}){
+// Only relabel the aggregate WiFi/LTE profile. Keep names and keys intact for routing.
+const isAuto=(name:string)=>/^auto\s+wi[\s‑-]?fi\s*\/\s*lte(?:\s*[⭐★🌟]\uFE0F?)?$/iu.test(name.replace(flag,'').trim())
+const displayName=node=>isAuto(node.name)?'Авто':node.name.replace(flag,'').trim()
+function AutoIcon(){
+ return <svg className="vpn-auto-icon" viewBox="0 0 40 40" width="36" height="36" fill="none" aria-hidden="true">
+  <path d="M8 28h3c8 0 9-16 17-16h4m-5-5 5 5-5 5M8 12h3c3 0 4 2 6 5m6 6c2 3 3 5 6 5h3m-5-5 5 5-5 5"
+    stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+ </svg>
+}
+function Location({node}){
  const mark=node.name.match(flag)?.[0]
- const [name,...rest]=node.name.replace(flag,'').trim().split(/\s*[|·—]\s*/)
- return <><span className="vpn-flag">{mark||<Artwork name="server" size={34}/>}</span>
-  <span className="ui-item-body"><b>{name||'VPN'}{selected&&<Check size={16}/>}</b>{rest.length>0&&<small>{rest.join(' · ')}</small>}</span>
-  <Ping ms={node.ms} bars={bars}/></>
+ const [name,...rest]=displayName(node).split(/\s*[|·—]\s*/)
+ return <><span className="vpn-flag">{isAuto(node.name)?<AutoIcon/>:mark||<Artwork name="server" size={34}/>}</span>
+  <span className="ui-item-body"><b>{name||'VPN'}</b>{rest.length>0&&<small>{rest.join(' · ')}</small>}</span></>
 }
 export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting}){
  const {t,lang}=useI18n(),tr=(ru,en)=>lang==='ru'?ru:en
@@ -149,9 +157,6 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const [error,setError]=useState(''),[access,setAccess]=useState(false)
  const [search,searchNodes]=useState('')
  const drag=useRef(null),homeRef=useRef(null)
- const [pingMenu,setPingMenu]=useState(false)
- const closePing=()=>setPingMenu(false)
- useBackButton(pingMenu,4,closePing)
  // Match the gradient edge to the actual cover after the message takes its space.
  useLayoutEffect(()=>{
    const home=homeRef.current,cover=home.querySelector('.vpn-top'),bottom=home.querySelector('.vpn-bottom')
@@ -188,7 +193,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    finally{if(number===requested)setAccess(false)}
  }
  useEffect(()=>{
-   setAccess(false);setError('');buy(false);closePing()
+   setAccess(false);setError('');buy(false)
    if(active&&v.owner!==id&&v.loading!==id)load()
    if(!active&&v.active===id)native.stop()
    return ()=>{requested++}
@@ -231,7 +236,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  }
  useEffect(()=>{if(connected)localStorage.setItem('down','1')},[connected])
  const start=e=>{
-   if(!e.isPrimary||e.button!==0||busy||drawer||pingMenu||!e.currentTarget.contains(e.target)||
+   if(!e.isPrimary||e.button!==0||busy||drawer||!e.currentTarget.contains(e.target)||
       e.target.closest('.vpn-server,.vpn-tools,.vpn-warning,.vpn-update,.vpn-bottom.scrollable'))return
    const home=e.currentTarget
    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,connected,
@@ -271,7 +276,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
  const open=e=>{if(!e.target.closest('button'))openDetails()}
  const query=search.trim().toLowerCase()
  const visible=drawer?nodes.filter(n=>{
-   if(!n.name.toLowerCase().includes(query))return false
+   if(!n.name.toLowerCase().includes(query)&&!displayName(n).toLowerCase().includes(query))return false
    if(group==='all')return true
    if(group==='favorites')return starred.has(n.key)
    const label=n.name.toLowerCase()
@@ -307,33 +312,17 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
     <button className="vpn-refresh" disabled={loading||v.pinging} onClick={load} aria-label={tr('Обновить подписку','Refresh subscription')}>
      <RefreshCw size={17} className={loading?'vpn-spin':''}/>{tr('Обновить','Refresh')}
     </button>
-    <div className="vpn-probe">
-     <button className="vpn-current" disabled={!canProbe} onClick={()=>native.ping(id,chosen.key)}
-      aria-label={tr('Пинг выбранного сервера','Ping selected server')} aria-busy={v.pinging}>
-      {v.pinging?<span className="ui-spin"/>:<Gauge size={19}/>}{tr('Пинг','Ping')}
-     </button>
-     <button className="vpn-scope" disabled={loading||!nodes.length} onClick={()=>setPingMenu(true)}
-      aria-label={tr('Выбрать сервер для пинга','Choose server to ping')} aria-haspopup="dialog"><ChevronDown size={18}/></button>
-    </div>
+    <button className="vpn-all" disabled={!canProbe} onClick={()=>native.ping(id,'')}
+     aria-label={tr('Пинг всех серверов','Ping all servers')} aria-busy={v.pinging}>
+     {v.pinging?<span className="ui-spin"/>:<Gauge size={19}/>}{tr('Пинг','Ping')}
+    </button>
    </div>}
    {(!plus||connected)&&<button className="vpn-server" disabled={busy||!chosen&&loading} onClick={()=>!active?openDetails():!chosen?load():show(true)}>
-     {chosen?<Location node={chosen} bars={bars}/>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
+     {chosen?<><Location node={chosen}/><Ping ms={chosen.ms} bars={bars}/></>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
      <ChevronRight size={19}/>
    </button>}
    </div>
    </div></div>
-   {pingMenu&&<PayDialog label={tr('Пинг серверов','Server ping')} onClose={closePing}>
-    <section className="vpn-settings vpn-ping-menu">
-     <div className="vpn-caption"><button onClick={closePing} aria-label={t('nav_back')}><ChevronLeft size={20}/></button>
-      <h2>{tr('Пинг серверов','Server ping')}</h2></div>
-     <button className="ui-btn primary vpn-all" disabled={!canProbe} onClick={()=>native.ping(id,'')}>
-      {v.pinging?<span className="ui-spin"/>:<Gauge size={18}/>}{tr('Проверить все','Ping all')}
-     </button>
-     <div className="vpn-locations">{nodes.map(n=><div key={n.key} className="vpn-location">
-      <button disabled={!canProbe} onClick={()=>native.ping(id,n.key)}><Location node={n} bars={bars} selected={n===chosen}/></button>
-     </div>)}</div>
-    </section>
-   </PayDialog>}
    {drawer&&<PayDialog label={tr('Серверы','Servers')} onClose={closePicker}>
     <div className="vpn-picker" onPointerDown={e=>e.stopPropagation()}>
      <div className="vpn-caption"><Artwork name="server"/><h2>{tr('Серверы','Servers')}</h2></div>
@@ -345,7 +334,12 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      ]}/>
      {failed&&<p role="alert">{failed}</p>}
      <div className="vpn-locations">{visible.map(n=><div key={n.key} className={'vpn-location '+(n===chosen?'picked':'')}>
-      <button onClick={()=>select(n)}><Location node={n} bars={bars} selected={n===chosen}/></button>
+      <button onClick={()=>select(n)} aria-current={n===chosen?'true':undefined}><Location node={n}/></button>
+      <button className="vpn-ping-one" disabled={!canProbe} aria-busy={n.pending}
+       aria-label={tr('Пинг','Ping')+' · '+displayName(n)} onClick={()=>native.ping(id,n.key)}>
+       {n.pending?<span className="ui-spin"/>:<Gauge size={19}/>}
+       <Ping ms={n.ms} bars={bars}/>
+      </button>
       <button aria-label={tr('В избранное','Favorite')} aria-pressed={starred.has(n.key)} onClick={()=>{
        if(starred.has(n.key))starred.delete(n.key);else starred.add(n.key)
        localStorage.setItem('fav.'+id,JSON.stringify([...starred]));redraw(k=>k+1)

@@ -78,7 +78,7 @@ public final class Tunnel extends VpnService {
         boolean ru=getSharedPreferences("vpn",0).getString("lang","ru").equals("ru");
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,Tunnel.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,"tunnel").setSmallIcon(R.drawable.key).setContentTitle(getString(R.string.app_name))
+        return new Notification.Builder(this,"tunnel").setSmallIcon(R.drawable.vpn_status).setContentTitle(getString(R.string.app_name))
             .setContentText(on?(ru?"VPN подключён":"VPN connected"):(ru?"Подключение…":"Connecting…"))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this,R.drawable.disconnect),ru?"Отключить":"Disconnect",stop).build()).build();
