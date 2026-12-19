@@ -65,7 +65,11 @@ patch('app/useOAuthPopup.ts',[
  [/^/,'import { mobileOAuth } from "@/mobile"\n'],
  ['runOAuthPopup(provider, browserDeps(request, complete),','mobileOAuth(provider, request===requestOAuth,']
 ])
-patch('components/sheets/kit.tsx',[[/else window.open\(url, "_blank", "noopener,noreferrer"\)/,'else window.Akimov.open(url)']])
+patch('components/sheets/kit.tsx',[
+ [/else window.open\(url, "_blank", "noopener,noreferrer"\)/,'else window.Akimov.open(url)'],
+ ['{lack<=0 && renewalPrice!=null','{renewalPrice!=null'],
+ ['{t(method==="balance" ? "renewal_wallet_notice"', '{lack>0 ? t("to_pay")+" · "+money(price) : t(method==="balance" ? "renewal_wallet_notice"']
+])
 ;(async()=>{
  const load=id=>import(pathToFileURL(require.resolve(id,{paths:[cab]})).href)
  const vite=await load('vite')

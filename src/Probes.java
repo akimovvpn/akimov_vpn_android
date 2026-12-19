@@ -33,6 +33,7 @@ public final class Probes extends Service {
                 }
             };
             ParcelFileDescriptor[] fds=ParcelFileDescriptor.createPipe();
+            int batches;
             try(ParcelFileDescriptor input=fds[0]; ParcelFileDescriptor output=fds[1]){
                 Message m=Message.obtain();
                 m.getData().putParcelable("input",input);
@@ -44,18 +45,31 @@ public final class Probes extends Service {
                     m.getData().putParcelable("callback",ResultReceiver.CREATOR.createFromParcel(parcel));
                 }finally{parcel.recycle();}
                 endpoint[0].send(m);
-                write(output,nodes);
+                batches=write(output,nodes);
             }
-            completed.await(16L*(1+nodes.size()/6),TimeUnit.SECONDS);
+            completed.await(16L*batches,TimeUnit.SECONDS);
         }finally{app.unbindService(link);cb.send(-1,Bundle.EMPTY);}
     }
-    private static void write(ParcelFileDescriptor output,List<Core.Node> nodes)throws Exception {
+    private static int write(ParcelFileDescriptor output,List<Core.Node> nodes)throws Exception {
         try(DataOutputStream out=new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(output))){
-            out.writeInt(nodes.size());
-            for(Core.Node n:nodes){
-                byte[] bytes=n.source.getJSONArray("outbounds").getJSONObject(n.index).toString().getBytes("UTF-8");
-                out.writeInt(bytes.length);out.write(bytes);
+            int batches=0;
+            for(int pos=0;pos<nodes.size();){
+                // A balancer needs its own core so selectors and outbound tags stay intact.
+                int end=pos+1;
+                if(!nodes.get(pos).balanced)
+                    while(end<nodes.size()&&end-pos<6&&!nodes.get(end).balanced)end++;
+                out.writeInt(end-pos);
+                out.writeBoolean(nodes.get(pos).balanced);
+                while(pos<end){
+                    Core.Node n=nodes.get(pos++);
+                    JSONObject item=n.balanced?Core.profile(n,new JSONObject()):n.source.getJSONArray("outbounds").getJSONObject(n.index);
+                    byte[] bytes=item.toString().getBytes("UTF-8");
+                    out.writeInt(bytes.length);out.write(bytes);
+                }
+                batches++;
             }
+            out.writeInt(0);
+            return batches;
         }
     }
     private final Messenger binder=new Messenger(new Handler(Looper.getMainLooper(),m->{
@@ -64,14 +78,16 @@ public final class Probes extends Service {
         ParcelFileDescriptor input=message.getParcelable("input");
         queue.execute(()->{
             try(DataInputStream data=new DataInputStream(new ParcelFileDescriptor.AutoCloseInputStream(input))){
-                int count=data.readInt();
-                for(int pos=0;pos<count;pos+=6){
+                int pos=0,count;
+                while((count=data.readInt())>0){
+                    boolean balanced=data.readBoolean();
                     List<JSONObject> group=new ArrayList<>();
-                    for(int i=pos;i<Math.min(count,pos+6);i++){
+                    for(int i=0;i<count;i++){
                         byte[] bytes=new byte[data.readInt()];data.readFully(bytes);
                         group.add(new JSONObject(new String(bytes,"UTF-8")));
                     }
-                    batch(group,pos,cb);
+                    try{batch(group,balanced,pos,cb);}catch(Exception e){Fixture.failure(e.toString());}
+                    pos+=count;
                 }
             }catch(Exception|LinkageError ex){Fixture.failure(ex.toString());}
             finally{cb.send(-1,Bundle.EMPTY);}
@@ -79,20 +95,21 @@ public final class Probes extends Service {
         return true;
     }));
     public IBinder onBind(Intent intent){return binder.getBinder();}
-    private void batch(List<JSONObject> group,int offset,ResultReceiver cb)throws Exception{
+    private void batch(List<JSONObject> group,boolean balanced,int offset,ResultReceiver cb)throws Exception{
         String password=UUID.randomUUID().toString();
         JSONArray outs=new JSONArray(),ins=new JSONArray(),rules=new JSONArray();
         JSONArray ports=((JSONObject)Core.call("getFreePorts",new JSONObject().put("count",group.size()))).getJSONArray("ports");
         for(int i=0;i<group.size();i++){
-            String tag="p"+i;
-            outs.put(group.get(i).put("tag",tag));
+            String tag=balanced?"tun-in":"p"+i;
+            if(!balanced)outs.put(group.get(i).put("tag",tag));
             JSONObject account=new JSONObject().put("user","probe").put("pass",password);
             ins.put(Core.outbound("http",tag).put("listen","127.0.0.1").put("port",ports.getInt(i))
                 .put("settings",new JSONObject().put("accounts",new JSONArray().put(account))));
-            rules.put(new JSONObject().put("type","field").put("inboundTag",new JSONArray().put(tag)).put("outboundTag",tag));
+            if(!balanced)rules.put(new JSONObject().put("type","field").put("inboundTag",new JSONArray().put(tag)).put("outboundTag",tag));
         }
-        JSONObject config=new JSONObject().put("outbounds",outs).put("inbounds",ins).put("routing",new JSONObject().put("rules",rules))
-            .put("log",new JSONObject().put("loglevel","none"));
+        JSONObject config=balanced?group.get(0):new JSONObject().put("outbounds",outs).put("routing",new JSONObject().put("rules",rules));
+        if(balanced)config.put("env",new JSONObject().put("xray.location.asset",Core.geo(this)));
+        config.put("inbounds",ins).put("log",new JSONObject().put("loglevel","none"));
         try{
             Core.call("runXray",new JSONObject().put("xrayJson",config.toString()));
             CountDownLatch done=new CountDownLatch(group.size());

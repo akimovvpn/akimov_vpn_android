@@ -62,12 +62,30 @@ final class Core {
         throw new IOException("Redirect limit");
     }
 
+    static List<Node> subscription(Context ctx,String link) throws Exception {
+        android.net.Uri uri=android.net.Uri.parse(link);
+        if(!"json".equalsIgnoreCase(uri.getLastPathSegment())){
+            // The share-link feed cannot represent Xray routing or balancers.
+            try{return parse(fetch(ctx,uri.buildUpon().appendPath("json").build().toString(),true));}
+            catch(Exception ignored){/* Older subscriptions only serve the original URL. */}
+        }
+        return parse(fetch(ctx,link,true));
+    }
+
     static final class Node {
         final JSONObject source;
-        final String label,tag,key;
+        final String label,tag,key,balancer;
         final int index;
+        final boolean balanced;
         Node(JSONObject src,int idx) throws Exception {
             source=src; index=idx;
+            JSONObject routing=src.optJSONObject("routing");
+            if(routing==null)routing=new JSONObject();
+            if(!routing.has("balancers")&&src.has("balancers"))
+                src.put("routing",routing.put("balancers",src.get("balancers")));
+            JSONArray pools=routing.optJSONArray("balancers");
+            balanced=pools!=null&&pools.length()>0;
+            balancer=balanced&&pools.length()==1?pools.getJSONObject(0).getString("tag"):"";
             JSONObject out=src.getJSONArray("outbounds").getJSONObject(idx);
             tag=out.optString("tag","proxy");
             String title=src.optString("remarks",src.optString("name",out.optString("remarks",tag))).trim();
@@ -93,7 +111,10 @@ final class Core {
         JSONArray list=new JSONArray();
         boolean links=false;
         if(text.startsWith("["))list=new JSONArray(text);
-        else if(text.startsWith("{"))list.put(new JSONObject(text));
+        else if(text.startsWith("{")){
+            JSONObject root=new JSONObject(text);
+            list=root.has("configs")?root.getJSONArray("configs"):list.put(root);
+        }
         else {list.put(call("convertShareLinksToXrayJson",new JSONObject().put("text",text)));links=true;}
         List<Node> nodes=new ArrayList<>();
         for(int n=0;n<list.length();n++){
@@ -140,26 +161,55 @@ final class Core {
         return dir.getPath();
     }
 
-    static JSONObject tunnel(Node node,JSONObject prefs,String dir,int fd,String access) throws Exception {
+    static JSONObject profile(Node node,JSONObject prefs) throws Exception {
         JSONObject src=new JSONObject(node.source.toString());
         JSONObject config=new JSONObject();
         for(String k:new String[]{"dns","routing","policy","fakedns","observatory","burstObservatory","stats"})
             if(src.has(k))config.put(k,src.get(k));
         JSONObject chosen=src.getJSONArray("outbounds").getJSONObject(node.index);
         if(chosen.optString("tag").isEmpty())chosen.put("tag","proxy");
-        JSONArray outs=new JSONArray().put(chosen);
-        JSONArray originals=src.getJSONArray("outbounds");
-        for(int i=0;i<originals.length();i++)if(i!=node.index)outs.put(originals.get(i));
+        JSONArray outs=src.getJSONArray("outbounds");
+        if(!node.balanced&&node.index!=0){
+            JSONArray ordered=new JSONArray().put(chosen);
+            for(int i=0;i<outs.length();i++)if(i!=node.index)ordered.put(outs.get(i));
+            outs=ordered;
+        }
         String direct=findOrAdd(outs,"freedom","ak-direct"),block=findOrAdd(outs,"blackhole","ak-block");
         JSONObject routing=config.optJSONObject("routing");
         if(routing==null)routing=new JSONObject();
         JSONArray existing=routing.optJSONArray("rules"),rules=new JSONArray();
         String dns=prefs.optString("dns","").trim();
-        if(!dns.isEmpty())config.put("dns",new JSONObject().put("servers",new JSONArray().put(dns)));
+        if(!dns.isEmpty()){
+            JSONObject resolver=config.optJSONObject("dns");
+            if(resolver==null)resolver=new JSONObject();
+            config.put("dns",resolver.put("servers",new JSONArray().put(dns)));
+        }
         if(config.has("dns")){
             String dnsTag=findOrAdd(outs,"dns","ak-dns");
             rules.put(new JSONObject().put("type","field").put("ip",new JSONArray().put("10.111.0.2")).put("port","53").put("outboundTag",dnsTag));
             rules.put(new JSONObject().put("type","field").put("ip",new JSONArray().put("10.111.0.2")).put("outboundTag",block));
+        }
+        // The local TUN replaces the provider's SOCKS and HTTP listeners.
+        Set<String> listeners=new HashSet<>(Arrays.asList("socks","http","socks-in","http-in","tun","mixed"));
+        JSONArray inbounds=src.optJSONArray("inbounds");
+        for(int i=0;inbounds!=null&&i<inbounds.length();i++){
+            JSONObject in=inbounds.getJSONObject(i);
+            if(Arrays.asList("socks","http","tun","mixed").contains(in.optString("protocol"))&&in.has("tag"))
+                listeners.add(in.getString("tag"));
+        }
+        boolean routed=false;
+        String pool=node.balancer;
+        for(int i=0;existing!=null&&i<existing.length();i++){
+            JSONObject rule=existing.getJSONObject(i);
+            JSONArray tags=rule.optJSONArray("inboundTag");
+            for(int j=0;tags!=null&&j<tags.length();j++){
+                if(listeners.contains(tags.optString(j)))tags.put(j,"tun-in");
+            }
+            if(rule.has("balancerTag")){
+                routed=true;
+                if(pool.isEmpty()&&"tcp,udp".equals(rule.optString("network"))&&!rule.has("ip")&&!rule.has("domain")&&!rule.has("port"))
+                    pool=rule.getString("balancerTag");
+            }
         }
         JSONArray user=prefs.optJSONArray("rules");
         for(int i=0;user!=null&&i<user.length();i++){
@@ -169,10 +219,17 @@ final class Core {
             if(!kind.equals("ip")&&!kind.equals("domain"))value=kind+":"+value;
             else if(kind.equals("domain")&&!value.contains(":"))value="domain:"+value;
             String tag=target.equals("direct")?direct:target.equals("block")?block:chosen.getString("tag");
-            rules.put(new JSONObject().put("type","field").put(ip?"ip":"domain",new JSONArray().put(value)).put("outboundTag",tag));
+            JSONObject rule=new JSONObject().put("type","field").put(ip?"ip":"domain",new JSONArray().put(value));
+            rules.put(target.equals("vpn")&&!pool.isEmpty()?rule.put("balancerTag",pool):rule.put("outboundTag",tag));
         }
         if(existing!=null)for(int i=0;i<existing.length();i++)rules.put(existing.get(i));
-        config.put("routing",routing.put("rules",rules)).put("outbounds",outs);
+        if(!routed&&!pool.isEmpty())rules.put(new JSONObject().put("type","field")
+            .put("inboundTag",new JSONArray().put("tun-in")).put("balancerTag",pool));
+        return config.put("routing",routing.put("rules",rules)).put("outbounds",outs);
+    }
+
+    static JSONObject tunnel(Node node,JSONObject prefs,String dir,int fd,String access) throws Exception {
+        JSONObject config=profile(node,prefs);
         JSONObject sniff=new JSONObject().put("enabled",true).put("routeOnly",true)
             .put("destOverride",new JSONArray(Arrays.asList("http","tls","quic","fakedns")));
         JSONObject inbound=outbound("tun","tun-in").put("sniffing",sniff);

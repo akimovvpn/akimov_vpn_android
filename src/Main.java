@@ -229,7 +229,7 @@ public final class Main extends Activity {
         int epoch=generation.incrementAndGet();loading=id;loadError="";probing=false;
         io.execute(()->{
             try{
-                List<Core.Node> next=Core.parse(Core.fetch(this,url,true));
+                List<Core.Node> next=Core.subscription(this,url);
                 synchronized(Main.this){
                     if(generation.get()!=epoch)return;
                     owner=id;nodes=next;latency=new int[next.size()];loading="";

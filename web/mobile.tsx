@@ -40,7 +40,7 @@ export function useMobile(status,page,setPage,setSub){
    const light=document.documentElement.dataset.theme==='light'
    const shade=document.querySelector('.ui-scrim')
    const top=!shade&&(light||!!document.querySelector('.vpn-home,.v-stage,.access-scene'))
-   const bottom=shade?light&&shade.classList.contains('sheet'):light||!!document.querySelector('.vpn-home.online')
+   const bottom=shade?light&&shade.classList.contains('sheet'):light||!!document.querySelector('.vpn-home.online,.vpn-home.shopping')
    const key=String(top)+bottom
    if(key!==last){last=key;native.barIcons(top,bottom)}
   }
@@ -114,7 +114,7 @@ function Location({node,selected=false}){
 export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,deleting,metrics,children}){
  const {t,lang}=useI18n(),tr=(ru,en)=>lang==='ru'?ru:en
  const confirm=useConfirm(),v=useVpn(),id=data.id+':'+sub.id
- const [drawer,show]=useState(false),[favorites,filter]=useState(0),[plus,buy]=useState(false)
+ const [drawer,show]=useState(false),[group,filter]=useState('all'),[plus,buy]=useState(false)
  const [error,setError]=useState(''),[access,setAccess]=useState(false)
  const [search,searchNodes]=useState('')
  const drag=useRef(null)
@@ -199,7 +199,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
      home.setPointerCapture(p.id)
      home.classList.add('moving')
    }
-   if(p.axis==='y')home.style.setProperty('--pull',String(Math.min(1,Math.max(0,+p.connected+y/p.travel))))
+   if(p.axis==='y'&&(!plus||connected))home.style.setProperty('--pull',String(Math.min(1,Math.max(0,+p.connected+y/p.travel))))
    else if(p.canStep)home.style.setProperty('--slide',x*.4+'px')
  }
  const end=e=>{
@@ -214,22 +214,28 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    const x=e.clientX-p.x,y=e.clientY-p.y,d=y*(connected?-1:1)
    if(p.axis==='x'&&p.canStep&&Math.abs(x)>Math.max(45,Math.abs(y)*1.25))step(x<0?1:-1)
    const flick=d>42&&d/(e.timeStamp-p.time)>.6
-   if(p.axis==='y'&&d>Math.abs(x)*1.15&&(flick||d>Math.min(96,p.travel*.26)))power()
+   if(p.axis==='y'&&(!plus||connected)&&d>Math.abs(x)*1.15&&(flick||d>Math.min(96,p.travel*.26)))power()
  }
- const loading=access||v.loading===id
  const failed=error||problem||(v.failed===id?tr('Ошибка обновления подписки','Subscription update failed'):'')
+ const loading=access||v.loading===id||(active&&v.owner!==id&&!failed)
  const issue=v.error?({apps:tr('Выберите приложения','Select apps'),permission:tr('Нет разрешения VPN','VPN permission required'),save:tr('Ошибка сохранения','Save failed')})[v.error]||tr('Xray не запустился. Проверьте конфигурацию.','Could not start Xray. Check your configuration.'):''
  const expanded=connected||v.state==='starting'
  const hint=busy?(expanded?tr('Подключение…','Connecting…'):tr('Отключение…','Disconnecting…')):
    connected?tr('Смахните вверх, чтобы отключиться','Swipe up to disconnect'):tr('Смахните вниз, чтобы подключиться','Swipe down to connect')
  const open=e=>{if(!e.target.closest('button'))openDetails()}
- const visible=drawer?nodes.filter(n=>(!favorites||starred.has(n.key))&&n.name.toLowerCase().includes(search.trim().toLowerCase())):[]
- return <div className={'vpn-home'+(expanded?' online':'')}
+ const query=search.trim().toLowerCase()
+ const visible=drawer?nodes.filter(n=>{
+   if(!n.name.toLowerCase().includes(query))return false
+   const bridge=/bridge|мост/i.test(n.name),lte=/lte/i.test(n.name)
+   return group==='all'||group==='basic'&&!bridge&&!lte||group==='bridges'&&bridge||
+     group==='lte'&&lte||group==='favorites'&&starred.has(n.key)
+ }):[]
+ return <div className={'vpn-home'+(expanded?' online':plus?' shopping':'')}
    onPointerDown={start} onPointerMove={progress} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
    <div className="vpn-fill"><div className="vpn-wave">{Array.from({length:96},(_,i)=><i key={i} style={{height:6+Math.sin(i*.15)**2*6+18*Math.exp(-((i-46)**2)/5)+7*Math.exp(-((i-80)**2)/10)}}/>)}</div></div>
    <div className="vpn-top">
     {plus?<button className="vpn-purchase" onClick={()=>onNavigate('buy')}><Artwork name="pass" size={90}/>{t('buy_sub')}</button>:
-     <div className="vpn-summary" onClick={open}><SubCard sub={sub} deleting={deleting===sub.id} onDelete={()=>removeSub(sub)}/></div>}
+     <div key={id} className="vpn-summary" onClick={open}><SubCard sub={sub} deleting={deleting===sub.id} onDelete={()=>removeSub(sub)}/></div>}
     <button className="vpn-prev" onClick={()=>step(-1)} aria-label={t('home_prev_sub')}><ChevronLeft/></button>
     <button className="vpn-next" onClick={()=>step(1)} aria-label={t('home_next_sub')}><ChevronRight/></button>
    </div>
@@ -237,17 +243,21 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
    {!plus&&<div className="vpn-usage" inert={expanded?'':undefined} aria-hidden={expanded}>{metrics}</div>}
    {issue||failed?<button className="vpn-warning" onClick={()=>{native.clearError();if(failed)load()}}>{issue||failed}</button>:null}
    {v.update==='available'&&!dismissed&&<div className="vpn-update"><button onClick={()=>native.download()}>{tr('Доступно обновление','Update available')}</button><button onClick={()=>dismiss(true)}>{tr('Позже','Later')}</button></div>}
-   <button className="vpn-server" disabled={busy} onClick={()=>active?show(true):openDetails()}>
+   {(!plus||connected)&&<button className="vpn-server" disabled={busy||!chosen&&loading} onClick={()=>!active?openDetails():!chosen?load():show(true)}>
      {chosen?<Location node={chosen}/>:<><Artwork name="server" size={40}/><b>{loading?tr('Загрузка…','Loading…'):active?t('retry'):tr('Подписки','Subscriptions')}</b></>}
      <ChevronRight size={19}/>
-   </button>
+   </button>}
    {drawer&&<PayDialog label={tr('Серверы','Servers')} onClose={closePicker}>
     <div className="vpn-picker" onPointerDown={e=>e.stopPropagation()}>
      <div className="vpn-caption"><Artwork name="server"/><h2>{tr('Серверы','Servers')}</h2>
       <button disabled={loading||v.pinging||!nodes.length} onClick={()=>native.ping()}><Gauge size={19}/>{v.pinging?'…':tr('Пинг','Ping')}</button>
       <button disabled={loading||v.pinging} onClick={load} aria-label={tr('Обновить подписку','Refresh subscription')}><RefreshCw size={18} className={loading?'vpn-spin':''}/></button></div>
      <SearchField value={search} onChange={searchNodes} placeholder={tr('Страна или город','Country or city')}/>
-     <Segmented value={favorites} onChange={filter} options={[{id:0,label:tr('Все','All')},{id:1,label:tr('Избранное','Favorites')}]}/>
+     <Segmented value={group} onChange={filter} label={tr('Группа серверов','Server group')} options={[
+       {id:'all',label:tr('Все','All')},{id:'basic',label:tr('База','Basic')},
+       {id:'bridges',label:tr('Мосты','Bridges')},{id:'lte',label:'LTE'},
+       {id:'favorites',label:<Star size={17} fill={group==='favorites'?'currentColor':'none'}/>,title:tr('Избранное','Favourites')}
+     ]}/>
      {failed&&<p role="alert">{failed}</p>}
      <div className="vpn-locations">{visible.map(n=><div key={n.key} className={'vpn-location '+(n===chosen?'picked':'')}>
       <button onClick={()=>select(n)}><Location node={n} selected={n===chosen}/></button>
@@ -256,7 +266,7 @@ export function MobileHome({data,subs,sub,at,pick,onNavigate,problem,removeSub,d
        localStorage.setItem('fav.'+id,JSON.stringify([...starred]));redraw(k=>k+1)
       }}><Star size={20} fill={starred.has(n.key)?'currentColor':'none'}/></button>
      </div>)}
-     {!visible.length&&!failed&&<p>{loading?t('st_loading'):favorites&&!search?tr('Нажмите звезду рядом с сервером','Tap a star next to a server'):tr('Серверы не найдены','No servers found')}</p>}
+     {!visible.length&&!failed&&<p>{loading?t('st_loading'):group==='favorites'&&!query?tr('Нажмите звезду рядом с сервером','Tap a star next to a server'):tr('Серверы не найдены','No servers found')}</p>}
      </div>
     </div>
    </PayDialog>}
